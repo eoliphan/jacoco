@@ -1,0 +1,198 @@
+name: TIA CI
+
+on:
+  push:
+    branches:
+      - 'tia/main'
+      - 'tia/**'
+  pull_request:
+    branches:
+      - 'tia/main'
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+  schedule:
+    # Nightly heavy verification (jcstress x86_64 + arm64, PIT, JMH smoke) on tia/main
+    - cron: '15 4 * * *'
+  workflow_dispatch:
+    inputs:
+      run_heavy:
+        description: 'Run heavy verification jobs (jcstress, PIT, JMH smoke)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: tia-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (JDK ${{ matrix.jdk }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        jdk: [21, 25]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: tia-maven-${{ runner.os }}-jdk${{ matrix.jdk }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            tia-maven-${{ runner.os }}-jdk${{ matrix.jdk }}-
+            tia-maven-${{ runner.os }}-
+
+      - name: Validate license headers & Spotless formatting
+        run: |
+          ./mvnw -V -B -e validate spotless:check \
+            -pl org.jacoco.core,org.jacoco.agent.rt,org.jacoco.core.test,org.jacoco.agent.rt.test
+
+      - name: Run core, agent & examples tests with self-coverage
+        run: |
+          ./mvnw -V -B -e package \
+            -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
+            -Dmaven.javadoc.skip=true
+
+      - name: Run strict bytecode verifier & validation suite
+        run: |
+          ./mvnw -V -B -e test \
+            -pl org.jacoco.core.test,org.jacoco.core.test.validation.java5,org.jacoco.core.test.validation.java8,org.jacoco.core.test.validation.java21 -am \
+            -Djacoco.skip=true \
+            -Dbytecode.version=${{ matrix.jdk }} \
+            -Djvm.args="-Xverify:all" \
+            -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
+
+      - name: Run org.jacoco.tia.test (if present)
+        run: |
+          if [ -d "org.jacoco.tia.test" ]; then
+            ./mvnw -V -B -e test -pl org.jacoco.tia.test -am -Djacoco.skip=true
+          else
+            echo "org.jacoco.tia.test not scaffolded yet — skipping."
+          fi
+
+      - name: Upload JaCoCo self-coverage report
+        if: matrix.jdk == 25
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-self-coverage-jdk25
+          path: org.jacoco.doc/target/site/jacoco-aggregate/
+          if-no-files-found: warn
+
+  formal-specs:
+    name: Quint Formal Specs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for Quint specifications
+        id: check
+        run: |
+          if ls specs/*.qnt 1>/dev/null 2>&1; then
+            echo "has_specs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_specs=false" >> "$GITHUB_OUTPUT"
+            echo "No specs/*.qnt found yet — skipping until M0 spec lands." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.has_specs == 'true'
+        with:
+          node-version: 22
+
+      - name: Install Quint 0.32.0
+        if: steps.check.outputs.has_specs == 'true'
+        run: npm install -g @informalsystems/quint@0.32.0
+
+      - name: Typecheck, test & simulate Quint specs
+        if: steps.check.outputs.has_specs == 'true'
+        run: |
+          for spec in specs/*.qnt; do
+            echo "=== Checking $spec ==="
+            quint typecheck "$spec"
+            quint test "$spec"
+            quint run "$spec" --max-samples=10000
+          done
+
+  heavy-verification:
+    name: Heavy Verification (${{ matrix.arch }})
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_heavy) ||
+      contains(github.event.pull_request.labels.*.name, 'run-heavy-ci')
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: tia-heavy-${{ matrix.arch }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            tia-heavy-${{ matrix.arch }}-
+
+      - name: Run jcstress suite (if present)
+        run: |
+          if [ -d "org.jacoco.tia.test" ] && grep -q "jcstress" org.jacoco.tia.test/pom.xml; then
+            ./mvnw -V -B -e test-compile -pl org.jacoco.tia.test -am -Pjcstress -Djacoco.skip=true
+          else
+            echo "jcstress suite not configured yet — skipping."
+          fi
+
+      - name: Run PIT mutation testing on x86_64 (if profile present)
+        if: matrix.arch == 'x86_64'
+        run: |
+          if grep -q "<id>pitest</id>" pom.xml org.jacoco.build/pom.xml 2>/dev/null; then
+            ./mvnw -V -B -e test-compile org.pitest:pitest-maven:mutationCoverage -Ppitest -Djacoco.skip=true
+          else
+            echo "pitest profile not configured yet — skipping."
+          fi
+
+      - name: Build JMH benchmarks smoke check
+        if: matrix.arch == 'x86_64'
+        run: |
+          ./mvnw -V -B -e package -pl org.jacoco.benchmarks -am -Djacoco.skip=true -DskipTests
+
+  tia-ci:
+    name: tia-ci
+    needs:
+      - build-and-test
+      - formal-specs
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required TIA CI jobs succeeded
+        run: |
+          echo "build-and-test=${{ needs.build-and-test.result }}"
+          echo "formal-specs=${{ needs.formal-specs.result }}"
+          if [ "${{ needs.build-and-test.result }}" != "success" ] || [ "${{ needs.formal-specs.result }}" != "success" ]; then
+            exit 1
+          fi

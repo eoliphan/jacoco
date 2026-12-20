@@ -1,0 +1,56 @@
+name: Upstream Sync Drift Check
+
+on:
+  schedule:
+    # Weekly Monday 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream-drift:
+    name: Check drift against jacoco/jacoco:master
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: tia/main
+          fetch-depth: 0
+
+      - name: Fetch upstream jacoco/jacoco master & dry-run merge
+        run: |
+          git remote add upstream https://github.com/jacoco/jacoco.git
+          git fetch upstream master
+
+          AHEAD=$(git rev-list --count tia/main..upstream/master)
+          BEHIND=$(git rev-list --count upstream/master..tia/main)
+
+          {
+            echo "## Upstream Sync Drift Report"
+            echo ""
+            echo "- **upstream/master commits not yet in tia/main:** \`$AHEAD\`"
+            echo "- **tia/main commits ahead of upstream/master:** \`$BEHIND\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$AHEAD" -eq 0 ]; then
+            echo "Status: **Up to date with upstream/master.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git config user.name "tia-sync-bot"
+          git config user.email "tia-sync-bot@users.noreply.github.com"
+
+          if git merge --no-commit --no-ff upstream/master; then
+            echo "Status: **Clean dry-run merge** (0 conflicts)." >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort || true
+          else
+            echo "Status: **Merge conflicts detected** in:" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            git diff --name-only --diff-filter=U >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort || true
+            exit 1
+          fi
