@@ -56,14 +56,9 @@ jobs:
             tia-maven-${{ runner.os }}-jdk${{ matrix.jdk }}-
             tia-maven-${{ runner.os }}-
 
-      - name: Validate license headers & Spotless formatting
+      - name: Build, validate (headers + Spotless), test & generate self-coverage
         run: |
-          ./mvnw -V -B -e validate spotless:check \
-            -pl org.jacoco.core,org.jacoco.agent.rt,org.jacoco.core.test,org.jacoco.agent.rt.test
-
-      - name: Run core, agent & examples tests with self-coverage
-        run: |
-          ./mvnw -V -B -e package \
+          ./mvnw -V -B -e install \
             -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
             -Dmaven.javadoc.skip=true
 
@@ -72,6 +67,7 @@ jobs:
           ./mvnw -V -B -e test \
             -pl org.jacoco.core.test,org.jacoco.core.test.validation.java5,org.jacoco.core.test.validation.java8,org.jacoco.core.test.validation.java21 -am \
             -Djacoco.skip=true \
+            -DfailIfNoTests=false \
             -Dbytecode.version=${{ matrix.jdk }} \
             -Djvm.args="-Xverify:all" \
             -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
