@@ -68,6 +68,7 @@ jobs:
             -pl org.jacoco.core.test,org.jacoco.core.test.validation.java5,org.jacoco.core.test.validation.java8,org.jacoco.core.test.validation.java21 -am \
             -Djacoco.skip=true \
             -DfailIfNoTests=false \
+            -Dsurefire.failIfNoSpecifiedTests=false \
             -Dbytecode.version=${{ matrix.jdk }} \
             -Djvm.args="-Xverify:all" \
             -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
