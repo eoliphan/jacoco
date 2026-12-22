@@ -238,6 +238,43 @@ public class AggregateCoverageVerifierTest {
 				.contains("org.jacoco.core.data LINE"));
 	}
 
+	@Test
+	public void should_reject_unknown_package_or_counter_in_override()
+			throws Exception {
+		Path report = writeFile("jacoco.xml",
+				"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+						+ "<report name=\"JaCoCo\">"
+						+ "<group name=\"org.jacoco.core\">"
+						+ "<package name=\"org/jacoco/core/data\">"
+						+ "<counter type=\"LINE\" missed=\"0\" covered=\"100\"/>"
+						+ "<counter type=\"BRANCH\" missed=\"0\" covered=\"50\"/>"
+						+ "</package>" + "</group>" + "</report>");
+		Path config = writeFile("thresholds.properties",
+				"packages=org.jacoco.core.data\n"
+						+ "package.org.jacoco.core.data.LINE=95.0\n"
+						+ "package.org.jacoco.core.data.BRANCH=90.0\n");
+
+		ByteArrayOutputStream out1 = new ByteArrayOutputStream();
+		ByteArrayOutputStream err1 = new ByteArrayOutputStream();
+		int unknownPkgCode = AggregateCoverageVerifier.run(
+				new String[] { "--report=" + report, "--config=" + config,
+						"--override=org.jacoco.core.typo:LINE=99.0" },
+				new PrintStream(out1, true, "UTF-8"),
+				new PrintStream(err1, true, "UTF-8"));
+		assertEquals(1, unknownPkgCode);
+		assertTrue(err1.toString("UTF-8").contains("Unknown package"));
+
+		ByteArrayOutputStream out2 = new ByteArrayOutputStream();
+		ByteArrayOutputStream err2 = new ByteArrayOutputStream();
+		int badCounterCode = AggregateCoverageVerifier.run(
+				new String[] { "--report=" + report, "--config=" + config,
+						"--override=org.jacoco.core.data:INSTRUCTION=99.0" },
+				new PrintStream(out2, true, "UTF-8"),
+				new PrintStream(err2, true, "UTF-8"));
+		assertEquals(1, badCounterCode);
+		assertTrue(err2.toString("UTF-8").contains("Unsupported counter type"));
+	}
+
 	private Path writeFile(final String name, final String content)
 			throws Exception {
 		Path path = temp.newFile(name).toPath();

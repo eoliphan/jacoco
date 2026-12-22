@@ -34,6 +34,7 @@ jobs:
   build-and-test:
     name: Build & Test (JDK ${{ matrix.jdk }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +77,8 @@ jobs:
             -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
             -Dmaven.javadoc.skip=true
           ./mvnw -V -B -e animal-sniffer:check@enforce-java-api-compatibility \
-            -Prelease,tia-fork -pl org.jacoco.core,org.jacoco.agent.rt
+            -Prelease,tia-fork -pl org.jacoco.core,org.jacoco.agent.rt | tee /tmp/animal-sniffer-fork.log
+          grep -q "Signature checking is skipped" /tmp/animal-sniffer-fork.log
           {
             echo "### Self-coverage baseline: tia-fork mode (JDK ${{ matrix.jdk }})"
             echo '```'

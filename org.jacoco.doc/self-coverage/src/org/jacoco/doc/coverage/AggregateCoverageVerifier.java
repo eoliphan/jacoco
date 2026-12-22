@@ -39,7 +39,10 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.EntityResolver;
+import org.xml.sax.ErrorHandler;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
 
 /**
  * Verifies per-package coverage rules against an aggregated JaCoCo XML report.
@@ -88,15 +91,15 @@ public final class AggregateCoverageVerifier {
 	}
 
 	private static final class Counter {
-		int missed;
-		int covered;
+		long missed;
+		long covered;
 
-		Counter(final int missed, final int covered) {
+		Counter(final long missed, final long covered) {
 			this.missed = missed;
 			this.covered = covered;
 		}
 
-		int total() {
+		long total() {
 			return missed + covered;
 		}
 
@@ -105,8 +108,8 @@ public final class AggregateCoverageVerifier {
 					.multiply(HUNDRED).divide(BigDecimal.valueOf(total()), 2,
 							RoundingMode.HALF_UP);
 			return String.format(Locale.ROOT, "%.2f%% (%d/%d)",
-					Double.valueOf(ratio.doubleValue()),
-					Integer.valueOf(covered), Integer.valueOf(total()));
+					Double.valueOf(ratio.doubleValue()), Long.valueOf(covered),
+					Long.valueOf(total()));
 		}
 	}
 
@@ -126,16 +129,25 @@ public final class AggregateCoverageVerifier {
 		final List<String> overrides = new ArrayList<String>();
 		for (int i = 0; i < args.length; i++) {
 			final String arg = args[i];
+			if (arg == null) {
+				err.println("Null argument at index " + i);
+				return 1;
+			}
 			if ("--report".equals(arg) && i + 1 < args.length) {
-				reportPath = Paths.get(args[++i]);
+				reportPath = requirePathArg(arg, args[++i]);
 			} else if (arg.startsWith("--report=")) {
-				reportPath = Paths.get(arg.substring("--report=".length()));
+				reportPath = requirePathArg("--report",
+						arg.substring("--report=".length()));
 			} else if ("--config".equals(arg) && i + 1 < args.length) {
-				configPath = Paths.get(args[++i]);
+				configPath = requirePathArg(arg, args[++i]);
 			} else if (arg.startsWith("--config=")) {
-				configPath = Paths.get(arg.substring("--config=".length()));
+				configPath = requirePathArg("--config",
+						arg.substring("--config=".length()));
 			} else if ("--summary-out".equals(arg) && i + 1 < args.length) {
-				summaryOut = Paths.get(args[++i]);
+				final String val = args[++i];
+				if (val != null && !val.trim().isEmpty()) {
+					summaryOut = Paths.get(val);
+				}
 			} else if (arg.startsWith("--summary-out=")) {
 				final String val = arg.substring("--summary-out=".length());
 				if (!val.trim().isEmpty()) {
@@ -191,7 +203,6 @@ public final class AggregateCoverageVerifier {
 		try (InputStream in = Files.newInputStream(configPath)) {
 			props.load(in);
 		}
-		applyOverrides(props, overrides);
 		final List<String> configuredPackages = parsePackageList(
 				props.getProperty("packages", ""));
 		if (configuredPackages.isEmpty()) {
@@ -200,6 +211,7 @@ public final class AggregateCoverageVerifier {
 							"FAIL config: no expected packages configured in "
 									+ configPath));
 		}
+		applyOverrides(props, configuredPackages, overrides);
 		if (reportPath == null || !Files.isRegularFile(reportPath)) {
 			return new VerificationResult(Collections.<String> emptyList(),
 					Collections.singletonList(
@@ -250,7 +262,15 @@ public final class AggregateCoverageVerifier {
 		return result;
 	}
 
+	private static Path requirePathArg(final String flag, final String value) {
+		if (value == null || value.trim().isEmpty()) {
+			return null;
+		}
+		return Paths.get(value);
+	}
+
 	private static void applyOverrides(final Properties props,
+			final List<String> configuredPackages,
 			final List<String> overrides) {
 		if (overrides == null) {
 			return;
@@ -276,6 +296,16 @@ public final class AggregateCoverageVerifier {
 				final String counter = trimmed.substring(colonIdx + 1, eqIdx)
 						.trim();
 				final String value = trimmed.substring(eqIdx + 1).trim();
+				if (!configuredPackages.contains(pkg)) {
+					throw new IllegalArgumentException(
+							"Unknown package in override (not listed in packages): "
+									+ pkg);
+				}
+				if (!"LINE".equals(counter) && !"BRANCH".equals(counter)) {
+					throw new IllegalArgumentException(
+							"Unsupported counter type in override (expected LINE or BRANCH): "
+									+ counter);
+				}
 				props.setProperty("package." + pkg + "." + counter, value);
 			}
 		}
@@ -292,6 +322,11 @@ public final class AggregateCoverageVerifier {
 		final String trimmedRule = rule.trim();
 		final Counter counter = counters.get(counterType);
 		if ("branchless".equals(trimmedRule)) {
+			if (!"BRANCH".equals(counterType)) {
+				failures.add("FAIL " + pkg + " " + counterType
+						+ ": 'branchless' rule is only valid for BRANCH");
+				return "INVALID RULE";
+			}
 			if (counter == null || counter.total() == 0) {
 				return "N/A (branchless)";
 			}
@@ -356,6 +391,24 @@ public final class AggregateCoverageVerifier {
 					return new InputSource(new StringReader(""));
 				}
 			});
+			builder.setErrorHandler(new ErrorHandler() {
+				@Override
+				public void warning(final SAXParseException e) {
+					// ignore warnings
+				}
+
+				@Override
+				public void error(final SAXParseException e)
+						throws SAXException {
+					throw e;
+				}
+
+				@Override
+				public void fatalError(final SAXParseException e)
+						throws SAXException {
+					throw e;
+				}
+			});
 			final Document doc;
 			try (InputStream in = Files.newInputStream(reportPath)) {
 				doc = builder.parse(in);
@@ -415,9 +468,9 @@ public final class AggregateCoverageVerifier {
 				continue;
 			}
 			final String type = element.getAttribute("type");
-			final int missed = Integer.parseInt(element.getAttribute("missed"));
-			final int covered = Integer
-					.parseInt(element.getAttribute("covered"));
+			final long missed = Long.parseLong(element.getAttribute("missed"));
+			final long covered = Long
+					.parseLong(element.getAttribute("covered"));
 			if (missed < 0 || covered < 0) {
 				throw new IllegalArgumentException(
 						"Negative counter values (" + type + ": missed="
