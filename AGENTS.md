@@ -11,3 +11,8 @@ Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at repo root). See `docs/agents/domain.md`.
+
+## Fork & CI conventions
+
+- `tia/main` is the fork integration branch (`master` mirrors `upstream/master` only).
+- Fork workflow shell blocks in `.github/workflows/tia-ci.yml` and `.github/workflows/upstream-sync-check.yml` must pass `actionlint` (with `shellcheck`) and use `set -euo pipefail` for pipelines.
