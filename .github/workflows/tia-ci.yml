@@ -56,11 +56,33 @@ jobs:
             tia-maven-${{ runner.os }}-jdk${{ matrix.jdk }}-
             tia-maven-${{ runner.os }}-
 
-      - name: Build, validate (headers + Spotless), test & generate self-coverage
+      - name: Build, validate, test & verify self-coverage (upstream default mode)
         run: |
-          ./mvnw -V -B -e install \
+          ./mvnw -V -B -e install -Pself-coverage-check \
             -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
             -Dmaven.javadoc.skip=true
+          ./mvnw -V -B -e animal-sniffer:check@enforce-java-api-compatibility \
+            -Prelease -pl org.jacoco.core,org.jacoco.agent.rt
+          {
+            echo "### Self-coverage baseline: upstream default mode (JDK ${{ matrix.jdk }})"
+            echo '```'
+            cat org.jacoco.doc/target/site/jacoco-aggregate/self-coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build, validate, test & verify self-coverage (Java 21 tia-fork mode)
+        run: |
+          ./mvnw -V -B -e clean install -Ptia-fork,self-coverage-check \
+            -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
+            -Dmaven.javadoc.skip=true
+          ./mvnw -V -B -e animal-sniffer:check@enforce-java-api-compatibility \
+            -Prelease,tia-fork -pl org.jacoco.core,org.jacoco.agent.rt
+          {
+            echo "### Self-coverage baseline: tia-fork mode (JDK ${{ matrix.jdk }})"
+            echo '```'
+            cat org.jacoco.doc/target/site/jacoco-aggregate/self-coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run strict bytecode verifier & validation suite
         run: |
@@ -76,18 +98,17 @@ jobs:
       - name: Run org.jacoco.tia.test (if present)
         run: |
           if [ -d "org.jacoco.tia.test" ]; then
-            ./mvnw -V -B -e test -pl org.jacoco.tia.test -am -Djacoco.skip=true
+            ./mvnw -V -B -e test -Ptia-fork -pl org.jacoco.tia.test -am -Djacoco.skip=true
           else
             echo "org.jacoco.tia.test not scaffolded yet — skipping."
           fi
 
       - name: Upload JaCoCo self-coverage report
-        if: matrix.jdk == 25
         uses: actions/upload-artifact@v4
         with:
-          name: jacoco-self-coverage-jdk25
+          name: jacoco-self-coverage-jdk${{ matrix.jdk }}
           path: org.jacoco.doc/target/site/jacoco-aggregate/
-          if-no-files-found: warn
+          if-no-files-found: error
 
   formal-specs:
     name: Quint Formal Specs

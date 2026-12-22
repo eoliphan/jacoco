@@ -167,6 +167,19 @@ as the baseline tests for #2. Any shortfall requires explicit review.
 | `agent.rt.internal` | 70% | 85% | 80% |
 | `agent.rt` | Record baseline | 85% | N/A while branchless |
 
+Measured upstream baselines on Temurin JDK 21 (`21.0.11`) and Temurin JDK 25 (`25.0.4`) meet all initial floors with zero shortfalls:
+
+| Package under `org.jacoco` | JDK 21 Line | JDK 25 Line | JDK 21 / JDK 25 Branch |
+|---|---:|---:|---:|
+| `core.data` | 99.04% (207/209) | 99.04% (207/209) | 100.00% (60/60) |
+| `core.runtime` | 98.02% (396/404) | 98.02% (396/404) | 97.92% (94/96) |
+| `core.internal.flow` | 100.00% (280/280) | 100.00% (280/280) | 100.00% (107/107) |
+| `core.internal.instr` | 100.00% (393/393) | 100.00% (393/393) | 100.00% (129/129) |
+| `core.analysis` | 96.22% (229/238) | 95.38% (227/238) | 93.10% (54/58) |
+| `core.internal.analysis` | 98.44% (631/641) | 98.44% (631/641) | 95.73% (224/234) |
+| `agent.rt.internal` | 71.60% (179/250) | 71.60% (179/250) | 87.32% (62/71) |
+| `agent.rt` | 0.00% (0/1) | 0.00% (0/1) | N/A (branchless) |
+
 Require exact correctness within each declared test scope. A skipped
 integration provides no evidence of selection soundness. Record reproducible
 benchmarks for repeated analysis (50–200× target), collection (5–20× target)
@@ -264,9 +277,22 @@ for rejected designs.
   -Djacoco.skip=true -Dbytecode.version=25 -Djvm.args="-Xverify:all" \
   -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,FlexibleConstructorBodiesTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
 
-# 3. Aggregated JaCoCo self-coverage report (org.jacoco.doc/target/site/jacoco-aggregate/)
-./mvnw package -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
+# 3. Aggregated JaCoCo self-coverage report & verify-phase gate (org.jacoco.doc/target/site/jacoco-aggregate/)
+# Upstream default mode:
+./mvnw verify -Pself-coverage-check \
+  -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
   -Dmaven.javadoc.skip=true
+
+# Java 21 fork mode (-Ptia-fork activates Java 21 compilation, src-java21 roots, and disables animal-sniffer):
+./mvnw clean verify -Ptia-fork,self-coverage-check \
+  -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
+  -Dmaven.javadoc.skip=true
+
+# Java 1.5 API compatibility check (enforced in upstream release builds; skipped under -Ptia-fork):
+./mvnw animal-sniffer:check@enforce-java-api-compatibility -Prelease -pl org.jacoco.core,org.jacoco.agent.rt
+
+# Self-coverage verifier unit tests (synthetic pass/fail XML fixtures):
+./mvnw test -pl org.jacoco.doc -Pself-coverage-check
 
 # 4. Formatting & EPL-2.0 license header gates (run ./mvnw spotless:apply to auto-format)
 ./mvnw validate spotless:check -pl org.jacoco.core,org.jacoco.agent.rt,org.jacoco.core.test,org.jacoco.agent.rt.test

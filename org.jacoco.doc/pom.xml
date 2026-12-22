@@ -320,6 +320,93 @@
           </execution>
         </executions>
       </plugin>
+
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <configuration>
+          <java>
+            <includes>
+              <include>src/**/*.java</include>
+              <include>src-java21/**/*.java</include>
+              <include>self-coverage/**/*.java</include>
+            </includes>
+          </java>
+        </configuration>
+      </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>self-coverage-check</id>
+      <properties>
+        <self.coverage.report>${project.build.directory}/site/jacoco-aggregate/jacoco.xml</self.coverage.report>
+        <self.coverage.config>${project.basedir}/self-coverage/thresholds.properties</self.coverage.config>
+        <self.coverage.summary>${project.build.directory}/site/jacoco-aggregate/self-coverage-summary.txt</self.coverage.summary>
+        <self.coverage.override></self.coverage.override>
+      </properties>
+      <dependencies>
+        <dependency>
+          <groupId>junit</groupId>
+          <artifactId>junit</artifactId>
+          <scope>test</scope>
+        </dependency>
+      </dependencies>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>build-helper-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>add-self-coverage-sources</id>
+                <phase>generate-test-sources</phase>
+                <goals>
+                  <goal>add-test-source</goal>
+                </goals>
+                <configuration>
+                  <sources>
+                    <source>${project.basedir}/self-coverage/src</source>
+                    <source>${project.basedir}/self-coverage/test</source>
+                  </sources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <testSourceDirectory>${project.basedir}/self-coverage/test</testSourceDirectory>
+              <testClassesDirectory>${project.build.testOutputDirectory}</testClassesDirectory>
+            </configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>verify-aggregate-self-coverage</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>java</goal>
+                </goals>
+                <configuration>
+                  <classpathScope>test</classpathScope>
+                  <mainClass>org.jacoco.doc.coverage.AggregateCoverageVerifier</mainClass>
+                  <arguments>
+                    <argument>--report=${self.coverage.report}</argument>
+                    <argument>--config=${self.coverage.config}</argument>
+                    <argument>--summary-out=${self.coverage.summary}</argument>
+                    <argument>--override=${self.coverage.override}</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
