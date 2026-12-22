@@ -102,7 +102,7 @@ jobs:
 
       - name: Run strict bytecode verifier & validation suite
         run: |
-          ./mvnw -V -B -e test \
+          ./mvnw -V -B -e test -Ptia-fork \
             -pl org.jacoco.core.test,org.jacoco.core.test.validation.java5,org.jacoco.core.test.validation.java8,org.jacoco.core.test.validation.java21 -am \
             -Djacoco.skip=true \
             -DfailIfNoTests=false \
