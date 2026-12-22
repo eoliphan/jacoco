@@ -27,6 +27,10 @@ number can refer to different locations in different classes.
 The assignment of **Probe IDs** to observation points for a particular version
 of a class under a given instrumentation policy.
 
+**Probe layout fingerprint**:
+A versioned identifier for a **Probe layout** derived from the instrumentation
+policy and the ordered meaning of each **Probe ID**.
+
 **Probe layout compatibility**:
 Two layouts are compatible for a set of **Probe IDs** when each ID in that
 set denotes the same observation in both layouts. Equal probe counts alone
@@ -61,6 +65,15 @@ Successive dumps can include the same hits unless a **Reset** intervenes.
 **Reset**:
 The clearing of recorded **Probe hits** to begin a new recording interval.
 The session ID can remain the same.
+
+**Execution data snapshot**:
+An independent record of **Execution data** from a collection that remains
+stable across later **Probe hits** and subsequent **Reset** operations.
+
+**Quiescent collection**:
+A **Dump** during which all writers in the **Collection scope** have stopped
+writing, their earlier **Probe hits** are visible to the collector, and no
+writer resumes until collection and any requested **Reset** finish.
 
 **Merge**:
 The union of **Probe hits** across compatible sets of **Execution data**.

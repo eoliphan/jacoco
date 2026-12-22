@@ -24,7 +24,7 @@ We explicitly **do not** recommend a wholesale rewrite of `org.jacoco.core` into
 - Conversely, Java 1.5 API limits block direct use of `Arrays.mismatch`, `VarHandle`, `MethodHandles.privateLookupIn`/`defineHiddenClass`, `record`s, `java.nio.file`, JUnit 5, `jqwik`, and `jcstress`.
 
 **Concrete Fork Policy:**
-1. **Runtime baseline = Java 21 LTS** for our fork builds (disable `animal-sniffer:java15` on the fork branch so touched runtime classes in `org.jacoco.core` / `org.jacoco.agent.rt` can use `Arrays.mismatch` and `VarHandle` directly without reflection).
+1. Use an explicit Java 21 LTS fork profile for the companion modules and touched core and agent code. Disable the Java 1.5 API check only for fork builds. Keep Java 21 implementations in companion modules or fork-only source roots. Activate their dependencies with the profile. Verify both the fork and the upstream defaults in CI. Shared sources must compile in both modes.
 2. **Keep `org.jacoco.core` and `org.jacoco.agent.rt` diffs surgical and strictly opt-in:**
    - Do **not** touch existing bytecode filters (`org.jacoco.core.internal.analysis.filter.*`) or unrelated core classes.
    - Do **not** delete Java 8–10 probe strategies (`ClassFieldProbeArrayStrategy`, `InterfaceFieldProbeArrayStrategy`): even on a JDK 21/25 JVM, third-party JARs on the classpath are frequently compiled to `V1_8` bytecode, where `CONSTANT_Dynamic` (`CondyProbeArrayStrategy`) is illegal (`version < V11`).
@@ -44,7 +44,7 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 | **Moderne Prethink (Static LST)** | Static dependency graph over source AST/LST | Compile-time inlined constants (`static final`), annotations, type hierarchy / interface / signature changes, direct `<clinit>` class references, and optionally boilerplate (`record`/Lombok/`@Generated`). |
 | **Candidate 4 (Method-Entry Probes)** | Opt-in selective tail-appended probes in bytecode prologue | Runtime polymorphic dispatch into methods that abort via implicit exceptions (`NPE`, `AIOOBE`, `ArithmeticException`, `CHECKCAST`, first-line callee throw, `-g:none`) before reaching JaCoCo's first standard probe. |
 | **Candidate 3 (`ProbeMappingCache`)** | Static analysis-time `probeId -> method/line/SMAP` index | Eliminates repeated ASM re-parsing across thousands of tests while preserving all 37 filters, Kotlin SMAP cross-class inline attribution (`CallerKt -> CalleeKt`), and optional `TIA_SAFE` retention of `record`/enum/`@Generated` hits. |
-| **Candidate 2 Stage 1 (Fast Collect/Reset + TIA SPI)** | Single-pass `collectHitsAndReset` + unshaded zero-copy in-JVM SPI | Eliminates `O(N_loaded)` cold `Arrays.fill`, `ArrayList` allocation, global lock held across I/O, and `.exec` encode/decode churn on every test boundary. |
+| **Candidate 2 Stage 1 (Fast Collect/Reset + TIA SPI)** | Single-pass `collectHitsAndReset` + unshaded zero-serialization in-JVM SPI | Eliminates `O(N_loaded)` cold `Arrays.fill`, `ArrayList` allocation, global lock held across I/O, and `.exec` encode/decode churn on every test boundary. |
 | **Candidate 1 (In-JVM Parallel Isolation)** *(situational)* | Opt-in `java.lang.$JaCoCo` paged per-context probe table + spillover + `<clinit>` baseline | Enables safe in-JVM parallel test execution when forked JVMs (`forkCount=N`) are bottlenecked by shared Spring/DB context startup; captures unattributed worker-thread hits (`ForkJoinPool`, `ExecutorService`) in a conservative spillover bucket. |
 
 ---
@@ -63,13 +63,14 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 
 **Design (`org.jacoco.tia`):**
 - **Analysis-time cache** (not inside `jacocoagent.jar`, where `org.jacoco.agent.rt/pom.xml:55-71` uses `<minimizeJar>true</minimizeJar>` to strip all 37 filters).
-- **Cache key:** `(formatVersion, jacocoVersion, commitId, asmVersion, filterPolicy, entryProbesPolicy, classId, className, probeCount)`.
+- **Cache key:** `(formatVersion, jacocoVersion, commitId, asmVersion, filterPolicy, entryProbesPolicy, classId, className, probeCount, layoutFingerprint)`. Carry the [versioned fingerprint](adr/0014-probe-layout-fingerprint.md) with TIA evidence as well.
 - **Schema (designed up front for Candidate 4 compatibility):**
   - **Method-level (Option A, ~0.8–1.5 KB/class):** `int standardProbeCount`, contiguous `int[] methodProbeOffsets` (length `M + 1`) for standard probes `0..N_std-1`, **`int[] tailProbeToMethod`** (length `M_entry`) for Candidate 4 tail entry probes, method descriptors, filtered bitmask, and Kotlin SMAP `(probeId -> targetClass, line)` entries.
   - **Line-level (Option B, ~2.5–6 KB/class):** Compressed Sparse Row (CSR) `probeId -> int[] lines` (exact for binary line/method hit TIA across all 37 filters).
 - **Key edge cases to guard:**
   - `CRC64.classId()` (`CRC64.java:89-99`) aliases `V9` bytecode header byte `53` to `V1_8` (`52`); always validate `className` and `probes.length` (stock `Analyzer` does neither; `ClassAnalyzer.visitTotalProbeCount` is a no-op).
-  - `TIA_SAFE` filter mode: decide explicitly whether `RecordsFilter`, `EnumFilter`, and `AnnotationGeneratedFilter` are retained by JaCoCo TIA or delegated to Moderne Prethink.
+  - Invalidate stale entries. Rebuild only from matching original classes with [compatible probe meanings](adr/0010-probe-layout-compatibility.md). For unsupported filter compositions, use stock analysis where the standard layout permits it. Report unavailable TIA evidence explicitly if it cannot be reconstructed.
+  - Follow [the TIA filter policy](adr/0012-generated-code-evidence.md). Include the policy in the cache key so a standard result cannot silently replace dependency evidence.
   - `MethodCoverageCalculator.applyReplacements()` (`MethodCoverageCalculator.java:112-117`) mutates `instructions` in-place while iterating a `HashMap`; verified non-chaining for today's 5 filters, guarded via Formal Spec 2 + jqwik differential oracle.
 
 ### 2.2 Candidate 2 — Faster Per-Test Reset & Dump *(Step 2 — Low Risk / High ROI)*
@@ -88,11 +89,12 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 - Unsound whenever a long-running method holds its cached `boolean[]` in a local variable (`ProbeInserter.java:105-109`) across a `reset()` boundary (causes silent TIA false negatives + delayed cross-test contamination).
 
 **Staged Design:**
-- **Stage 1 (zero bytecode changes, 5–20× speedup):**
+- **Stage 1 (zero bytecode changes, 5–20× target):**
   - Keep existing `RuntimeData.collect()` untouched (preserves `RuntimeDataTest.testGetProbes` & `RuntimeTestBase.testDataAccessor` unhit-class + `assertSame` contracts).
-  - Add fused single-pass `collectHitsAndReset(IHitConsumer)` using `Arrays.mismatch` / `VarHandle` `long`-wide scan-and-clear, skipping zero-fill on unhit classes and releasing `synchronized (store)` before any I/O.
+  - Add fused single-pass `collectHitsAndReset(IHitConsumer)` with a scan chosen by correctness tests and benchmarks. Use supported Java APIs, avoid `Unsafe` and JVM internals, skip zero-fill on unhit classes and release the store lock before callbacks or I/O.
+  - Follow the [snapshot delivery contract](adr/0013-snapshot-delivery.md) even if a consumer fails after reset.
   - Fix `RuntimeData.sessionId` visibility (`volatile` / `VarHandle`).
-  - Expose an **unshaded, JMX-safe, zero-serialization in-JVM TIA SPI** in `org.jacoco.agent.rt` (outside `IAgent`) feeding `(long classId, String name, boolean[] hitCopyOrView)` directly into `ProbeMappingCache`.
+  - Expose an **unshaded, JMX-safe, zero-serialization in-JVM TIA SPI** in `org.jacoco.agent.rt` (outside `IAgent`) feeding `(long classId, String name, boolean[] hitSnapshot)` directly into `ProbeMappingCache`.
 - **Stage 2 (true `O(N_dirty)`):** Do **not** build standalone per-probe dirty-flag bytecode (high bytecode overhead, JMM `StoreLoad` races on `aarch64`, and tail-index collision with Candidate 4). If `O(N_dirty)` is needed beyond Stage 1, it comes **for free** from Candidate 1's sparse per-context store.
 
 ### 2.3 Candidate 4 — Method-Entry Probes *(Step 3 — Medium Risk / High Soundness ROI)*
@@ -108,7 +110,7 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 - **Tail-appended probe layout (`[0..N_std-1 | N_std..N_std+M_entry-1]`):**
   - Preserves 100% probe-ID alignment for `0..N_std-1` so unmodified stock `Analyzer` produces identical reports from the same `.exec` file (`ClassAnalyzer.visitTotalProbeCount` is a no-op).
   - Requires knowing `N_std` before emitting method 0 (adds a lightweight `ProbeCounter` pre-pass on regular classes at transform time; benchmark via JMH).
-- **Selective filtering:** Skip provably non-throwing straight-line methods (trivial `this`-getters/setters, constants, empty methods) to avoid bloating hot one-liners past HotSpot `MaxInlineSize` (35B).
+- Apply an explicit eligibility predicate. Skip an executable method only when it is proven safe to omit the entry probe. Initially omit methods without code and proven-safe straight-line constant or empty returns. Include getters, setters and uncertain cases. Require evidence and benchmarks to expand exclusions. Check [probe meaning](adr/0010-probe-layout-compatibility.md) independently of array length.
 - **Decoupled from `InstructionsBuilder`:** Avoids `InstructionsBuilder.addProbe()` NPE on `currentInsn == null`, preserves exact C0/C1 coverage semantics, keeps all 37 filters intact, and leaves `ExceptionsTarget` / `KotlinExceptionsTarget` green.
 - **Two confirmed traps that must be guarded:**
   1. `MethodAnalyzer.accept()` (`MethodAnalyzer.java:44-55`) calls `visitCode()` unconditionally even for `abstract`/`native` methods (`instructions.size() == 0`), unlike `MethodNode.accept()`. Must guard on non-empty code or probe IDs desync!
@@ -144,18 +146,57 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 
 | Layer | Tooling | What It Proves / Guards |
 |---|---|---|
-| **1. Formal Modeling** | **Quint `0.32.0`** (`quint run` Rust sim, `quint test`, `quint verify --backend=apalache\|tlc`, `--out-itf`) | Exhaustive design verification of concurrency, weak-memory write buffers, spillover windows, orphaned threads, and filter-composition algebra *before* coding. Export counterexample/witness traces as ITF JSON for Java trace-replay tests. |
-| **2. Baseline Unit + Self-Coverage** | JUnit 4 (`org.jacoco.core.test`, `org.jacoco.agent.rt.test`) + `jacoco-aggregate` + local `jacoco:check` profile | Enforces ≥ 90–95% line / ≥ 85–90% branch coverage on touched core packages (`data`, `runtime`, `internal.flow`, `internal.instr`, `analysis`) and ≥ 85% / ≥ 80% on `agent.rt`. |
-| **3. Property-Based Testing (PBT)** | **jqwik** (JUnit 5 in `org.jacoco.tia.test`) | Differential oracle (`ProbeMappingCache` vs stock `Analyzer` across all 104 validation targets & random probe vectors), monotonicity, serialization round-trips, random ASM CFG bytecode fuzzing (probe-ID parity + `CheckClassAdapter` + `-Xverify:all` + `COMPUTE_FRAMES`), and `hasHits()` boundary matrices. |
+| **1. Formal Modeling** | **Quint `0.32.0`** (`quint run` Rust sim, `quint test`, `quint verify --backend=apalache\|tlc`, `--out-itf`) | Bounded model checking of concurrency, weak-memory write buffers, spillover windows, orphaned threads, and filter-composition algebra *before* coding. Export counterexample/witness traces as ITF JSON for Java trace-replay tests. |
+| **2. Baseline Unit + Self-Coverage** | JUnit 4 and the aggregate JaCoCo XML report | Enforce the package floors below locally and in CI on JDK 21 and 25. |
+| **3. Property-Based Testing (PBT)** | **jqwik** (JUnit 5 in `org.jacoco.tia.test`) | Differential oracle (`ProbeMappingCache` vs stock `Analyzer` across all discovered validation targets & random probe vectors), monotonicity, serialization round-trips, random ASM CFG bytecode fuzzing (probe-ID parity + `CheckClassAdapter` + `-Xverify:all` + `COMPUTE_FRAMES`), and `hasHits()` boundary matrices. |
 | **4. JMM Concurrency Stress** | **OpenJDK `jcstress`** (run on Apple Silicon `aarch64`) | Exposes weak-memory `StoreLoad` reorderings, C2 hoisting, `sessionId` visibility, concurrent `BASTORE` vs `collectHitsAndReset`, and Candidate 1 slot-table/context publication races. |
-| **5. Mutation Testing (Unit + E2E TIA)** | **PIT (`pitest`)** (`-Ppitest -Djacoco.skip=true`) + **E2E TIA Soundness Mutation Harness** | Unit PIT kills subtle boundary/guard regressions in touched packages. E2E TIA harness mutates sample Java/Kotlin targets (implicit throws, `<clinit>`, constants, records, async tests) and asserts **0% TIA false negatives** across JaCoCo TIA + Prethink. |
+| **5. Mutation Testing (Unit + E2E TIA)** | PIT and Java/Kotlin mutation fixtures | Require a 90% mutation score for new TIA logic. Verify attribution independently of Prethink. Run selection checks separately with the external selector and report unavailable integrations as skipped. |
+
+Discover validation fixtures dynamically. Report the exercised corpus and
+fail on unexpected omissions. Use independent references for standard
+coverage, pre-filter Kotlin SMAP evidence and per-invocation attribution.
+
+Verify both JDK baselines before enforcing the following floors. Fail if the
+aggregate report or expected package data is missing. A package with no
+branches has no branch ratio. Raise both agent line floors in the same PR
+as the baseline tests for #2. Any shortfall requires explicit review.
+
+| Package under `org.jacoco` | Initial line floor | Line floor after [#2](https://github.com/eoliphan/jacoco/issues/2) | Branch floor |
+|---|---:|---:|---:|
+| Each of `core.data`, `core.runtime`, `core.internal.flow`, `core.internal.instr`, `core.analysis`, `core.internal.analysis` | 95% | 95% | 90% |
+| `agent.rt.internal` | 70% | 85% | 80% |
+| `agent.rt` | Record baseline | 85% | N/A while branchless |
+
+Require exact correctness within each declared test scope. A skipped
+integration provides no evidence of selection soundness. Record reproducible
+benchmarks for repeated analysis (50–200× target), collection (5–20× target)
+and class loading. Set blocking performance thresholds only after representative
+baselines exist.
+
+Use JMH warmups and multiple forks. Compare with stock JaCoCo at
+representative hit densities and report confidence intervals, allocations,
+workload, toolchain and run settings. Publish the PIT mutation counts for
+new TIA production logic and justify exclusions.
+
+For each Java or Kotlin mutant, run the full fixture suite independently of
+selection. Every test that kills the mutant must appear in the selected set.
+Report misses by test and mutant. Distinguish survivors, invalid mutants and
+demonstrated equivalents. Pin the external selector version and configuration.
 
 ### 3.3 Formal Specifications Plan (`specs/`)
 
 #### Spec 1: `specs/tia_runtime.qnt` *(Runtime Collect, Reset, Isolation & Spillover)*
+Require reproducible bounded model checking in addition to typechecking,
+tests and 10,000 simulation samples. Record the backend, tool versions,
+bounds, commands and results. Exercise at least two concurrent invocations,
+a pooled worker, retries, delayed writes, failed delivery and a missing JVM.
+Export representative ITF traces for Java replay, including counterexamples
+for rejected designs.
+
 - **Models:** Concurrent test lifecycles (`startTest`, `endTest`), test threads + pooled workers + orphaned async tasks, per-context paged probe tables, global spillover bucket, one-time `<clinit>`, local-variable-cached `boolean[]` references held across `reset()`, and an explicit **weak-memory write buffer** (`BASTORE` buffered before flushing to shared memory).
 - **Invariants verified via `quint run` & `quint verify`:**
   1. **Attribution soundness.** For every observed hit relevant to invocation `t`, either attribute the hit directly to `t`, include it in shared evidence applicable to `t`, or retain it as unresolved evidence whose uncertainty scope includes `t`. Check collection completeness separately.
+     Require lossless [quiescent collection](adr/0011-quiescent-collection.md) and model racing writes as a separate source of uncertainty.
   2. **Deadlock Freedom:** No cyclic lock wait between classload (`getExecutionData`), `collect`, `reset`, and context switch.
   3. **Single-Threaded Isolation:** Disjoint single-threaded tests without background workers exhibit zero cross-test contamination.
   4. **Quiescent Reclamation:** After all threads quiesce and final `collect(reset=true)` completes, zero stale probe bits remain in any live array.
@@ -172,7 +213,7 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 ## 4. Phased Implementation Roadmap
 
 ### Phase 0: Fork Baseline, Safety Net & Formal Spec 1
-1. Create a working branch off `master` (e.g., `tia/baseline-and-specs`), keeping `master` tracking `upstream/master`.
+1. Branch from `tia/main` and submit changes by pull request. Keep `master` tracking `upstream/master`.
 2. Capture baseline JaCoCo self-coverage report and verify local build/test loop:
    ```bash
    ./mvnw package -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am -Dmaven.javadoc.skip=true
@@ -191,21 +232,21 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 ### Phase 1: Candidate 3 — `ProbeMappingCache` + Formal Spec 2
 1. Author and verify **`specs/probe_algebra.qnt`** (including tail-probe slots & filter composition).
 2. Implement analysis-time `ProbeMappingCache` (Option A method ranges + `tailProbeToMethod`, Option B CSR line map, `TIA_SAFE` policy, Kotlin SMAP index, disk persistence) in `org.jacoco.tia`.
-3. Gate with: `jqwik` differential oracle across all 104 validation targets (100% parity), `pitest` mutation score, and JMH benchmark (target 50–200× analysis speedup).
+3. Gate with: `jqwik` differential oracle across all discovered validation targets (100% parity), `pitest` mutation score, and JMH benchmark (target 50–200× analysis speedup).
 
 ### Phase 2: Candidate 2 Stage 1 — Fast Collect/Reset & Unshaded In-JVM TIA SPI
-1. Implement fused single-pass `collectHitsAndReset` (`Arrays.mismatch` / `VarHandle`), lock-free I/O, and `volatile sessionId` in `RuntimeData` / `ExecutionDataStore` / `ExecutionData` (verified against `specs/tia_runtime.qnt`).
+1. Implement fused single-pass `collectHitsAndReset` with callbacks outside the store lock and `volatile sessionId` in `RuntimeData` / `ExecutionDataStore` / `ExecutionData` (verified against `specs/tia_runtime.qnt`).
 2. Add unshaded zero-serialization in-JVM TIA SPI in `org.jacoco.agent.rt` (leaving `IAgent` untouched so `MBeanClientTest` stays green).
 3. Gate with: `jcstress` on `aarch64`, Quint ITF trace replay, `pitest`, `MBeanClientTest`, and JMH dump/reset benchmark (target 5–20× speedup, zero `.exec` churn).
-4. **Milestone checkpoint:** Benchmark Phase 1 + Phase 2 + forked JVMs (`forkCount=N`) end-to-end before deciding whether Candidate 1 is even needed.
+4. Benchmark the mapping cache and fused collection end to end across fork counts. Record shared initialization costs and repeat the measurement after Phase 3.
 
 ### Phase 3: Candidate 4 — Opt-In Selective Tail-Appended Method-Entry Probes
 1. Add opt-in `entryprobes=true` option (`AgentOptions`), `MethodProbesVisitor.visitEntryProbe(int)`, selective non-throwing method filter, `MethodAnalyzer.accept()` abstract/native guard, `ProbeCounter` pre-pass parity, and tail-probe emission in `ProbeInserter`.
 2. Wire tail-probe resolution into `ProbeMappingCache` (`tailProbeToMethod`).
-3. Gate with: `jqwik` ASM bytecode CFG fuzzer + `CheckClassAdapter` + `-Xverify:all` + `FramesTest` (`-Dbytecode.version=25`), all 104 validation suites green, JMH classload instrumentation timing check, and E2E TIA mutation harness (implicit-exception mutants caught with 0% false negatives).
+3. Gate with: `jqwik` ASM bytecode CFG fuzzer + `CheckClassAdapter` + `-Xverify:all` + `FramesTest` (`-Dbytecode.version=25`), all discovered validation suites green, JMH classload instrumentation timing check, and E2E TIA mutation harness (implicit-exception mutants caught with 0% false negatives).
 
 ### Phase 4: Candidate 1 — Opt-In In-JVM Parallel Isolation *(Conditional)*
-1. Only pursue if Phase 2+3 + forked JVMs are bottlenecked by shared Spring/DB context initialization.
+1. Require [#4](https://github.com/eoliphan/jacoco/issues/4), [#9](https://github.com/eoliphan/jacoco/issues/9) and [#11](https://github.com/eoliphan/jacoco/issues/11) to close. Keep [#12](https://github.com/eoliphan/jacoco/issues/12) gated until a maintainer explicitly approves implementation based on documented shared initialization bottlenecks in the forked-JVM measurements after Phases 2 and 3.
 2. Implement Option A2 (`java.lang.$JaCoCo` paged per-context table, spillover bucket, `<clinit>` baseline, bootstrap recursion guard, optional `ScopedValue` interceptor) matching `specs/tia_runtime.qnt`.
 3. Gate with: `specs/tia_runtime.qnt` ITF trace replay, `jcstress` on `aarch64`, virtual-thread / `ForkJoinPool` / orphaned-thread stress tests, and E2E parallel TIA soundness mutation harness.
 
