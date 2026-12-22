@@ -134,6 +134,7 @@
     <bytecode.version>1.5</bytecode.version>
     <maven.compiler.source>${bytecode.version}</maven.compiler.source>
     <maven.compiler.target>${bytecode.version}</maven.compiler.target>
+    <bundle.required.execution.environment>J2SE-1.5</bundle.required.execution.environment>
 
     <jvm.args></jvm.args>
     <argLine>${jvm.args}</argLine>
@@ -572,6 +573,7 @@
             <lineEndings>UNIX</lineEndings>
             <includes>
               <include>src/**/*.java</include>
+              <include>src-java21/**/*.java</include>
             </includes>
             <eclipse>
               <version>4.30</version>
@@ -753,7 +755,7 @@
               org.jacoco.*;version="${range;[===,==+);${Bundle-Version}}",
               org.objectweb.asm.*;version="${range;[===,=+);${asm.version}}"
             </Import-Package>
-            <Bundle-RequiredExecutionEnvironment>J2SE-1.5</Bundle-RequiredExecutionEnvironment>
+            <Bundle-RequiredExecutionEnvironment>${bundle.required.execution.environment}</Bundle-RequiredExecutionEnvironment>
             <Eclipse-SourceReferences>scm:git:git://github.com/jacoco/jacoco.git;path="${project.artifactId}";commitId=${build.commitId}</Eclipse-SourceReferences>
           </instructions>
         </configuration>
@@ -1415,6 +1417,73 @@
                 </goals>
               </execution>
             </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+
+    <!--
+    Explicit Java 21 LTS fork build profile (ADR-0004).
+    Activates Java 21 compilation, fork-only src-java21 source roots, companion
+    modules and their dependencies (added in follow-up issues), and disables the
+    Java 1.5 API compatibility check only when this profile is active.
+    -->
+    <profile>
+      <id>tia-fork</id>
+      <properties>
+        <tia.fork>true</tia.fork>
+        <bytecode.version>21</bytecode.version>
+        <sonar.java.source>21</sonar.java.source>
+        <sonar.java.target>21</sonar.java.target>
+        <bundle.required.execution.environment>JavaSE-21</bundle.required.execution.environment>
+        <animal.sniffer.skip>true</animal.sniffer.skip>
+      </properties>
+      <build>
+        <pluginManagement>
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-plugin-plugin</artifactId>
+              <dependencies>
+                <dependency>
+                  <groupId>org.ow2.asm</groupId>
+                  <artifactId>asm</artifactId>
+                  <version>${asm.version}</version>
+                </dependency>
+                <dependency>
+                  <groupId>org.ow2.asm</groupId>
+                  <artifactId>asm-commons</artifactId>
+                  <version>${asm.version}</version>
+                </dependency>
+              </dependencies>
+            </plugin>
+          </plugins>
+        </pluginManagement>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>build-helper-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>add-tia-java21-source</id>
+                <phase>generate-sources</phase>
+                <goals>
+                  <goal>add-source</goal>
+                </goals>
+                <configuration>
+                  <sources>
+                    <source>${project.basedir}/src-java21</source>
+                  </sources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>animal-sniffer-maven-plugin</artifactId>
+            <configuration>
+              <skip>true</skip>
+            </configuration>
           </plugin>
         </plugins>
       </build>

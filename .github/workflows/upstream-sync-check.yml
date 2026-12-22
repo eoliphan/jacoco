@@ -47,10 +47,12 @@ jobs:
             echo "Status: **Clean dry-run merge** (0 conflicts)." >> "$GITHUB_STEP_SUMMARY"
             git merge --abort || true
           else
-            echo "Status: **Merge conflicts detected** in:" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            git diff --name-only --diff-filter=U >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "Status: **Merge conflicts detected** in:"
+              echo '```'
+              git diff --name-only --diff-filter=U
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             git merge --abort || true
             exit 1
           fi

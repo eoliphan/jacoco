@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - 'tia/main'
-      - 'tia/**'
   pull_request:
     branches:
       - 'tia/main'
@@ -34,6 +33,7 @@ jobs:
   build-and-test:
     name: Build & Test (JDK ${{ matrix.jdk }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -56,15 +56,53 @@ jobs:
             tia-maven-${{ runner.os }}-jdk${{ matrix.jdk }}-
             tia-maven-${{ runner.os }}-
 
-      - name: Build, validate (headers + Spotless), test & generate self-coverage
+      - name: Build, validate, test & verify self-coverage (upstream default mode)
         run: |
-          ./mvnw -V -B -e install \
+          ./mvnw -V -B -e install -Pself-coverage-check \
             -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
             -Dmaven.javadoc.skip=true
+          ./mvnw -V -B -e animal-sniffer:check@enforce-java-api-compatibility \
+            -Prelease -pl org.jacoco.core,org.jacoco.agent.rt
+          {
+            echo "### Self-coverage baseline: upstream default mode (JDK ${{ matrix.jdk }})"
+            echo '```'
+            cat org.jacoco.doc/target/site/jacoco-aggregate/self-coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload JaCoCo self-coverage report (upstream default mode)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-self-coverage-upstream-jdk${{ matrix.jdk }}
+          path: org.jacoco.doc/target/site/jacoco-aggregate/
+          if-no-files-found: error
+
+      - name: Build, validate, test & verify self-coverage (Java 21 tia-fork mode)
+        run: |
+          set -euo pipefail
+          ./mvnw -V -B -e clean install -Ptia-fork,self-coverage-check \
+            -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
+            -Dmaven.javadoc.skip=true
+          ./mvnw -V -B -e animal-sniffer:check@enforce-java-api-compatibility \
+            -Prelease,tia-fork -pl org.jacoco.core,org.jacoco.agent.rt | tee /tmp/animal-sniffer-fork.log
+          grep -q "Signature checking is skipped" /tmp/animal-sniffer-fork.log
+          {
+            echo "### Self-coverage baseline: tia-fork mode (JDK ${{ matrix.jdk }})"
+            echo '```'
+            cat org.jacoco.doc/target/site/jacoco-aggregate/self-coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload JaCoCo self-coverage report (Java 21 tia-fork mode)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-self-coverage-tia-fork-jdk${{ matrix.jdk }}
+          path: org.jacoco.doc/target/site/jacoco-aggregate/
+          if-no-files-found: error
 
       - name: Run strict bytecode verifier & validation suite
         run: |
-          ./mvnw -V -B -e test \
+          ./mvnw -V -B -e test -Ptia-fork \
             -pl org.jacoco.core.test,org.jacoco.core.test.validation.java5,org.jacoco.core.test.validation.java8,org.jacoco.core.test.validation.java21 -am \
             -Djacoco.skip=true \
             -DfailIfNoTests=false \
@@ -76,18 +114,25 @@ jobs:
       - name: Run org.jacoco.tia.test (if present)
         run: |
           if [ -d "org.jacoco.tia.test" ]; then
-            ./mvnw -V -B -e test -pl org.jacoco.tia.test -am -Djacoco.skip=true
+            ./mvnw -V -B -e test -Ptia-fork -pl org.jacoco.tia.test -am -Djacoco.skip=true
           else
             echo "org.jacoco.tia.test not scaffolded yet — skipping."
           fi
 
-      - name: Upload JaCoCo self-coverage report
-        if: matrix.jdk == 25
-        uses: actions/upload-artifact@v4
-        with:
-          name: jacoco-self-coverage-jdk25
-          path: org.jacoco.doc/target/site/jacoco-aggregate/
-          if-no-files-found: warn
+  workflow-lint:
+    name: Workflow Lint (actionlint + shellcheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run actionlint on fork workflows
+        run: |
+          set -euo pipefail
+          ACTIONLINT_VERSION="1.7.7"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C /tmp actionlint
+          /tmp/actionlint .github/workflows/tia-ci.yml .github/workflows/upstream-sync-check.yml
 
   formal-specs:
     name: Quint Formal Specs
@@ -98,7 +143,7 @@ jobs:
       - name: Check for Quint specifications
         id: check
         run: |
-          if ls specs/*.qnt 1>/dev/null 2>&1; then
+          if compgen -G "specs/*.qnt" >/dev/null; then
             echo "has_specs=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_specs=false" >> "$GITHUB_OUTPUT"
@@ -183,13 +228,19 @@ jobs:
     needs:
       - build-and-test
       - formal-specs
+      - workflow-lint
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Verify required TIA CI jobs succeeded
+        env:
+          BUILD_RESULT: ${{ needs.build-and-test.result }}
+          SPECS_RESULT: ${{ needs.formal-specs.result }}
+          LINT_RESULT: ${{ needs.workflow-lint.result }}
         run: |
-          echo "build-and-test=${{ needs.build-and-test.result }}"
-          echo "formal-specs=${{ needs.formal-specs.result }}"
-          if [ "${{ needs.build-and-test.result }}" != "success" ] || [ "${{ needs.formal-specs.result }}" != "success" ]; then
+          echo "build-and-test=${BUILD_RESULT}"
+          echo "formal-specs=${SPECS_RESULT}"
+          echo "workflow-lint=${LINT_RESULT}"
+          if [ "${BUILD_RESULT}" != "success" ] || [ "${SPECS_RESULT}" != "success" ] || [ "${LINT_RESULT}" != "success" ]; then
             exit 1
           fi
