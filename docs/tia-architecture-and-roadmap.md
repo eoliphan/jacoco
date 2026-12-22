@@ -4,6 +4,12 @@
 **Local Toolchain:** Oracle GraalVM `25.0.5.0.3` (`aarch64`, macOS), Maven `3.10.2` (`./mvnw`), Quint `0.32.0` (`/opt/homebrew/bin/quint`)  
 **Status:** Design & verification blueprint (pre-implementation)
 
+The [glossary](../GLOSSARY.md) distinguishes attribution soundness from
+[downstream test selection](adr/0005-test-selection-boundary.md). Under the
+[conservative attribution decision](adr/0006-conservative-attribution.md),
+the spillover proposal below must account for work that outlives its originating
+test. JVM reuse can expose this problem even when tests run sequentially.
+
 ---
 
 ## 1. Strategic Architecture: Fork Layout & Java Version Policy
@@ -110,13 +116,13 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 
 ### 2.4 Candidate 1 — In-JVM Parallel Test Isolation *(Step 4 — High Complexity / Situational ROI)*
 
-**Evaluate forked JVMs first:** Steps 1 + 2 + 3 paired with forked JVMs (`forkCount=N`) already deliver fast, **100% sound** parallel TIA with zero cross-thread attribution hazards. Only implement Candidate 1 when shared Spring/DB context boot time makes forked JVMs too slow.
+**Evaluate forked JVMs first.** Measure steps 1–3 with forked JVMs (`forkCount=N`) before investing in parallel isolation within a JVM. Forks separate runtime stores, but shared setup and late work can still span tests in a reused JVM. [Reconcile expected executions with observed evidence](adr/0009-tia-evidence-boundary.md) even when each JVM runs tests sequentially.
 
 **Recommended in-JVM design (Option A2) if pursued:**
 - Keep 1-time per-class resolution (`Condy` on `>= V11`, static `int` field on `<= V10`) to assign a dense `int classSlot` (keyed by `classId` in a thread-safe registry).
 - Extend bootstrap-injected `java.lang.$JaCoCo` (pure `java.base` types only) with a lock-free `getProbes(int slot)` reading `ThreadLocal<boolean[][][]>` (256-slot paged table per `CoverageContext`; optional `ScopedValue` fast path for lexically nested JUnit 5 `InvocationInterceptor`), leaving method-body `BASTORE` probes unchanged.
 - **Mandatory soundness mechanisms:**
-  - **Unattributed spillover bucket:** Any probe hit on a thread without an active `CoverageContext` (`ForkJoinPool.commonPool()`, `ExecutorService`, Netty/Tomcat workers, orphaned tasks) writes to a spillover store conservatively unioned into concurrently executing tests. Never use `InheritableThreadLocal` (corrupts pooled threads).
+  - **Spillover.** Preserve hits recorded without an active `CoverageContext` as unresolved evidence. Include earlier invocations that could have scheduled late work when determining the [uncertainty scope](adr/0008-evidence-completeness.md). Use the whole run if no narrower bound is justified.
   - **`<clinit>` baseline:** Leverage `ProbeInserter`'s existing `boolean clinit` flag (`ProbeInserter.java:71, 107`) to record per-class `<clinit>` dynamic probes (complementing Moderne Prethink's static LST coverage for reflective/`ServiceLoader` calls inside static initializers).
   - **`inclbootstrapclasses=true` recursion guard** around `ThreadLocal` access.
 
@@ -149,7 +155,7 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 #### Spec 1: `specs/tia_runtime.qnt` *(Runtime Collect, Reset, Isolation & Spillover)*
 - **Models:** Concurrent test lifecycles (`startTest`, `endTest`), test threads + pooled workers + orphaned async tasks, per-context paged probe tables, global spillover bucket, one-time `<clinit>`, local-variable-cached `boolean[]` references held across `reset()`, and an explicit **weak-memory write buffer** (`BASTORE` buffered before flushing to shared memory).
 - **Invariants verified via `quint run` & `quint verify`:**
-  1. **TIA Soundness (Zero False Negatives):** Every probe executed causally by or during test `t` (under the modeled propagation/spillover rules) appears in `attributed(t)`.
+  1. **Attribution soundness.** For every observed hit relevant to invocation `t`, either attribute the hit directly to `t`, include it in shared evidence applicable to `t`, or retain it as unresolved evidence whose uncertainty scope includes `t`. Check collection completeness separately.
   2. **Deadlock Freedom:** No cyclic lock wait between classload (`getExecutionData`), `collect`, `reset`, and context switch.
   3. **Single-Threaded Isolation:** Disjoint single-threaded tests without background workers exhibit zero cross-test contamination.
   4. **Quiescent Reclamation:** After all threads quiesce and final `collect(reset=true)` completes, zero stale probe bits remain in any live array.
@@ -158,8 +164,8 @@ Each layer covers a distinct TIA soundness gap without overlapping complexity:
 #### Spec 2: `specs/probe_algebra.qnt` *(Tail Probe Layout & Filter Composition)*
 - **Models:** Probe array `[0..N_std-1 | N_std..N_std+M_entry-1]`, tree-forest CFG backward propagation, `ignore`, `merge` (equivalence classes), `replaceBranches`, and pre-filter SMAP fragments.
 - **Invariants verified:**
-  1. **Standard-Analyzer Non-Interference:** Setting arbitrary bits in `[N_std..N_std+M_entry-1]` never changes `standardCoverage(p[0..N_std-1])`.
-  2. **Cache Exactness:** Evaluating cached static boolean-OR probe sets equals operational `InstructionsBuilder` + `MethodCoverageCalculator` across all non-chaining filter combinations (and identifies exact preconditions if `replaceBranches` ever chains).
+  1. **Coverage equivalence.** Compare standard analysis of the original probe vector with analysis of the extended vector for arbitrary method-entry hits. Require identical coverage for each measured element under the same policy.
+  2. **TIA equivalence.** For [compatible probe layouts](adr/0010-probe-layout-compatibility.md), compare cached mappings with uncached analysis for each invocation at the same scope and granularity. Check standard probe mappings against `InstructionsBuilder` and `MethodCoverageCalculator`, including the conditions under which branch replacements can chain. Check method-entry observations separately against their target methods.
 
 ---
 
