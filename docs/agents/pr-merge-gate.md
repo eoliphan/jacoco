@@ -20,18 +20,18 @@ Check the PR's status on its current head SHA (`gh pr view <n> --json headRefOid
 
 ### 2. Check branch, review, and scope hygiene
 
-Inspect the PR metadata, review threads, and file list (`gh pr view <n> --json baseRefName,title,body,files,reviews,reviewThreads`).
+Inspect the PR metadata, reviews, comments, and file list (`gh pr view <n> --json baseRefName,title,body,files,reviews,comments,reviewDecision`, plus GraphQL `reviewThreads` or `pull_request_read` for unresolved threads).
 
 - Confirm zero unresolved PR review threads remain and that independent review (such as `open-code-review-delegate` or human review) ran; if skipped or unresolved, stop and route the PR to full review first.
 - Confirm the PR targets the repo's integration branch.
-- Confirm the PR links its issue (`Closes #<n>` or equivalent).
+- Confirm the PR links its issue (`Closes #<n>` or equivalent) when implementing a tracked issue.
 - Confirm the diff contains no scratch outputs, temporary directories, or local tool artifacts.
 - Confirm all files referenced by build or CI config are tracked in git rather than hidden locally by `.gitignore`.
 - Confirm test-only, benchmark-only, spec-only, or doc-only tickets contain zero production changes.
 
 ### 3. Spot-check acceptance criteria
 
-Read the linked issue and match each acceptance criterion to evidence in the diff, CI output, or PR body.
+When the PR implements a tracked issue, read the issue and match each acceptance criterion to evidence in the diff, CI output, or PR body.
 
 - Every criterion must map to observable evidence (a test, report, command output, or tracked artifact).
 - If an issue requires recorded measurements or verification records in the PR body or beside a spec, confirm they are present and complete.
