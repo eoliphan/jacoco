@@ -164,23 +164,28 @@ public class RuntimeProbeExecutionBenchmark {
 	public void setup() throws Exception {
 		final byte[] original = TargetLoader
 				.getClassDataAsBytes(ProbeWorkloadTarget.class);
-		final byte[] classBytes;
-		if (instrumentation == InstrumentationMode.INSTRUMENTED) {
-			runtime = new SystemPropertiesRuntime();
-			runtimeData = new RuntimeData();
-			runtime.startup(runtimeData);
-			final Instrumenter instrumenter = new Instrumenter(runtime);
-			classBytes = instrumenter.instrument(original,
-					ProbeWorkloadTarget.class.getName());
-		} else {
-			runtime = null;
-			runtimeData = null;
-			classBytes = original;
+		try {
+			final byte[] classBytes;
+			if (instrumentation == InstrumentationMode.INSTRUMENTED) {
+				runtime = new SystemPropertiesRuntime();
+				runtimeData = new RuntimeData();
+				runtime.startup(runtimeData);
+				final Instrumenter instrumenter = new Instrumenter(runtime);
+				classBytes = instrumenter.instrument(original,
+						ProbeWorkloadTarget.class.getName());
+			} else {
+				runtime = null;
+				runtimeData = null;
+				classBytes = original;
+			}
+			final TargetLoader loader = new TargetLoader();
+			final Class<?> loaded = loader.add(ProbeWorkloadTarget.class,
+					classBytes);
+			workload = (ProbeWorkload) loaded.newInstance();
+		} catch (final Exception e) {
+			tearDown();
+			throw e;
 		}
-		final TargetLoader loader = new TargetLoader();
-		final Class<?> loaded = loader.add(ProbeWorkloadTarget.class,
-				classBytes);
-		workload = (ProbeWorkload) loaded.newInstance();
 	}
 
 	@TearDown(Level.Trial)

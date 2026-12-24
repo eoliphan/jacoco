@@ -16,6 +16,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -108,11 +109,10 @@ public class RepeatedAnalysisBenchmark {
 		}
 		corpusTotalBytes = bytes;
 
-		classesPerSession = Math.max(1,
-				(corpusClassCount * hitClassPercent + 50) / 100);
-		if (classesPerSession > corpusClassCount) {
-			classesPerSession = corpusClassCount;
-		}
+		classesPerSession = Math.min(corpusClassCount,
+				Math.max(1,
+						(int) (((long) corpusClassCount * hitClassPercent + 50L)
+								/ 100L)));
 
 		sessions = new SessionWorkload[sessionCount];
 		final Random random = new Random(RANDOM_SEED);
@@ -213,8 +213,13 @@ public class RepeatedAnalysisBenchmark {
 	}
 
 	private static String resolveCoreCodeSourcePath() throws IOException {
-		final URL location = Analyzer.class.getProtectionDomain()
-				.getCodeSource().getLocation();
+		final CodeSource codeSource = Analyzer.class.getProtectionDomain()
+				.getCodeSource();
+		final URL location = codeSource == null ? null
+				: codeSource.getLocation();
+		if (location == null) {
+			throw new IOException("Unable to resolve Analyzer code source.");
+		}
 		try {
 			return new File(location.toURI()).getPath();
 		} catch (final URISyntaxException e) {
