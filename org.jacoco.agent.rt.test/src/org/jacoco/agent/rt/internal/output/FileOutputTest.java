@@ -13,6 +13,7 @@
 package org.jacoco.agent.rt.internal.output;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -26,6 +27,7 @@ import java.nio.channels.OverlappingFileLockException;
 import org.jacoco.core.runtime.AgentOptions;
 import org.jacoco.core.runtime.RuntimeData;
 import org.jacoco.core.test.validation.JavaVersion;
+import org.jacoco.core.tools.ExecFileLoader;
 import org.junit.AssumptionViolatedException;
 import org.junit.Rule;
 import org.junit.Test;
@@ -67,6 +69,74 @@ public class FileOutputTest {
 		assertTrue("Execution data file should be created", destFile.exists());
 		assertTrue("Execution data file should have contents",
 				destFile.length() > 0);
+	}
+
+	@Test
+	public void writeExecutionData_with_reset_should_write_hits_and_clear_probes()
+			throws Exception {
+		final File destFile = folder.newFile("jacoco-reset.exec");
+		final AgentOptions options = new AgentOptions();
+		options.setDestfile(destFile.getAbsolutePath());
+		options.setAppend(false);
+
+		final RuntimeData data = new RuntimeData();
+		data.setSessionId("file-reset-session");
+		final boolean[] probes = data
+				.getExecutionData(Long.valueOf(0x12345678L), "Foo", 2)
+				.getProbes();
+		probes[0] = true;
+
+		final FileOutput controller = new FileOutput();
+		controller.startup(options, data);
+		controller.writeExecutionData(true);
+
+		assertFalse(probes[0]);
+		final ExecFileLoader firstLoader = new ExecFileLoader();
+		firstLoader.load(destFile);
+		assertEquals("Foo",
+				firstLoader.getExecutionDataStore().get(0x12345678L).getName());
+		assertTrue(firstLoader.getExecutionDataStore().get(0x12345678L)
+				.getProbes()[0]);
+		assertFalse(firstLoader.getExecutionDataStore().get(0x12345678L)
+				.getProbes()[1]);
+		assertEquals("file-reset-session",
+				firstLoader.getSessionInfoStore().getInfos().get(0).getId());
+
+		controller.writeExecutionData(false);
+		controller.shutdown();
+
+		final ExecFileLoader secondLoader = new ExecFileLoader();
+		secondLoader.load(destFile);
+		assertTrue(
+				secondLoader.getExecutionDataStore().getContents().isEmpty());
+		assertEquals(1, secondLoader.getSessionInfoStore().getInfos().size());
+	}
+
+	@Test
+	public void writeExecutionData_without_reset_should_retain_probes()
+			throws Exception {
+		final File destFile = folder.newFile("jacoco-no-reset.exec");
+		final AgentOptions options = new AgentOptions();
+		options.setDestfile(destFile.getAbsolutePath());
+		options.setAppend(false);
+
+		final RuntimeData data = new RuntimeData();
+		data.setSessionId("file-no-reset-session");
+		final boolean[] probes = data
+				.getExecutionData(Long.valueOf(0x12345678L), "Foo", 1)
+				.getProbes();
+		probes[0] = true;
+
+		final FileOutput controller = new FileOutput();
+		controller.startup(options, data);
+		controller.writeExecutionData(false);
+		controller.shutdown();
+
+		assertTrue(probes[0]);
+		final ExecFileLoader loader = new ExecFileLoader();
+		loader.load(destFile);
+		assertTrue(
+				loader.getExecutionDataStore().get(0x12345678L).getProbes()[0]);
 	}
 
 	@Test

@@ -15,6 +15,7 @@ package org.jacoco.agent.rt.internal.output;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -115,6 +116,42 @@ public class TcpClientOutputTest {
 		final List<SessionInfo> infos = infoStore.getInfos();
 		assertEquals(1, infos.size());
 		assertEquals("stubid", infos.get(0).getId());
+
+		logger.assertNoException();
+		controller.shutdown();
+	}
+
+	@Test
+	public void testWriteExecutionDataWithReset() throws Exception {
+		final boolean[] probes = data
+				.getExecutionData(Long.valueOf(0x12345678), "Foo", 42)
+				.getProbes();
+		probes[0] = true;
+		data.setSessionId("stubid");
+
+		controller.writeExecutionData(true);
+
+		final ExecutionDataStore firstExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(firstExecStore);
+		final SessionInfoStore firstInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(firstInfoStore);
+
+		assertTrue(remoteReader.read());
+		assertEquals("Foo", firstExecStore.get(0x12345678).getName());
+		assertEquals(1, firstInfoStore.getInfos().size());
+		assertEquals("stubid", firstInfoStore.getInfos().get(0).getId());
+		assertFalse(probes[0]);
+
+		controller.writeExecutionData(false);
+
+		final ExecutionDataStore secondExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(secondExecStore);
+		final SessionInfoStore secondInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(secondInfoStore);
+
+		assertTrue(remoteReader.read());
+		assertTrue(secondExecStore.getContents().isEmpty());
+		assertEquals(1, secondInfoStore.getInfos().size());
 
 		logger.assertNoException();
 		controller.shutdown();
