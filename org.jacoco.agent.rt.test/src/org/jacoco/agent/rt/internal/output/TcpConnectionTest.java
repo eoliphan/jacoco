@@ -267,4 +267,108 @@ public class TcpConnectionTest extends ExecutorTestBase {
 		f.get();
 	}
 
+	@Test
+	public void testRemoteDumpWithReset() throws Exception {
+		final boolean[] probes = data
+				.getExecutionData(Long.valueOf(0x12345678), "Foo", 42)
+				.getProbes();
+		probes[0] = true;
+		data.setSessionId("stubid");
+
+		final RemoteControlWriter remoteWriter = new RemoteControlWriter(
+				mockConnection.getSocketB().getOutputStream());
+
+		final TcpConnection con = new TcpConnection(mockConnection.getSocketA(),
+				data);
+		con.init();
+
+		final Future<Void> f = executor.submit(new Callable<Void>() {
+			public Void call() throws Exception {
+				con.run();
+				return null;
+			}
+		});
+
+		assertBlocks(f);
+
+		remoteWriter.visitDumpCommand(true, true);
+		final RemoteControlReader remoteReader = new RemoteControlReader(
+				mockConnection.getSocketB().getInputStream());
+
+		final ExecutionDataStore firstExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(firstExecStore);
+		final SessionInfoStore firstInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(firstInfoStore);
+
+		assertTrue(remoteReader.read());
+		assertEquals(1, firstInfoStore.getInfos().size());
+		assertEquals("stubid", firstInfoStore.getInfos().get(0).getId());
+		assertEquals("Foo", firstExecStore.get(0x12345678).getName());
+		assertTrue(firstExecStore.get(0x12345678).getProbes()[0]);
+		assertFalse(probes[0]);
+
+		remoteWriter.visitDumpCommand(true, false);
+		final ExecutionDataStore secondExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(secondExecStore);
+		final SessionInfoStore secondInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(secondInfoStore);
+
+		assertTrue(remoteReader.read());
+		assertEquals(1, secondInfoStore.getInfos().size());
+		assertTrue(secondExecStore.getContents().isEmpty());
+
+		con.close();
+		f.get();
+	}
+
+	@Test
+	public void testLocalDumpWithReset() throws Exception {
+		final boolean[] probes = data
+				.getExecutionData(Long.valueOf(0x12345678), "Foo", 42)
+				.getProbes();
+		probes[0] = true;
+		data.setSessionId("stubid");
+
+		new RemoteControlWriter(mockConnection.getSocketB().getOutputStream());
+
+		final TcpConnection con = new TcpConnection(mockConnection.getSocketA(),
+				data);
+		con.init();
+
+		final Future<Void> f = executor.submit(new Callable<Void>() {
+			public Void call() throws Exception {
+				con.run();
+				return null;
+			}
+		});
+
+		assertBlocks(f);
+
+		con.writeExecutionData(true);
+		final RemoteControlReader remoteReader = new RemoteControlReader(
+				mockConnection.getSocketB().getInputStream());
+
+		final ExecutionDataStore firstExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(firstExecStore);
+		final SessionInfoStore firstInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(firstInfoStore);
+
+		assertTrue(remoteReader.read());
+		assertEquals("Foo", firstExecStore.get(0x12345678).getName());
+		assertFalse(probes[0]);
+
+		con.writeExecutionData(false);
+		final ExecutionDataStore secondExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(secondExecStore);
+		final SessionInfoStore secondInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(secondInfoStore);
+
+		assertTrue(remoteReader.read());
+		assertEquals(1, secondInfoStore.getInfos().size());
+		assertTrue(secondExecStore.getContents().isEmpty());
+
+		con.close();
+		f.get();
+	}
+
 }

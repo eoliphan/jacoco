@@ -14,6 +14,7 @@
 package org.jacoco.agent.rt.internal.output;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -113,6 +114,52 @@ public class TcpServerOutputTest {
 		final List<SessionInfo> infos = infoStore.getInfos();
 		assertEquals(1, infos.size());
 		assertEquals("stubid", infos.get(0).getId());
+
+		logger.assertNoException();
+		controller.shutdown();
+	}
+
+	@Test
+	public void testWriteExecutionDataWithReset() throws Exception {
+		final boolean[] probes = data
+				.getExecutionData(Long.valueOf(0x12345678), "Foo", 42)
+				.getProbes();
+		probes[0] = true;
+		data.setSessionId("stubid");
+
+		final Socket socket = serverSocket.connect();
+		final RemoteControlWriter remoteWriter = new RemoteControlWriter(
+				socket.getOutputStream());
+		final RemoteControlReader remoteReader = new RemoteControlReader(
+				socket.getInputStream());
+
+		// First process a NOP command to ensure the connection is initialized:
+		remoteWriter.visitDumpCommand(false, false);
+		remoteReader.read();
+
+		controller.writeExecutionData(true);
+
+		final ExecutionDataStore firstExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(firstExecStore);
+		final SessionInfoStore firstInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(firstInfoStore);
+		assertTrue(remoteReader.read());
+
+		assertEquals("Foo", firstExecStore.get(0x12345678).getName());
+		assertEquals(1, firstInfoStore.getInfos().size());
+		assertEquals("stubid", firstInfoStore.getInfos().get(0).getId());
+		assertFalse(probes[0]);
+
+		controller.writeExecutionData(false);
+
+		final ExecutionDataStore secondExecStore = new ExecutionDataStore();
+		remoteReader.setExecutionDataVisitor(secondExecStore);
+		final SessionInfoStore secondInfoStore = new SessionInfoStore();
+		remoteReader.setSessionInfoVisitor(secondInfoStore);
+		assertTrue(remoteReader.read());
+
+		assertTrue(secondExecStore.getContents().isEmpty());
+		assertEquals(1, secondInfoStore.getInfos().size());
 
 		logger.assertNoException();
 		controller.shutdown();

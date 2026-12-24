@@ -22,6 +22,7 @@ import static org.junit.Assert.fail;
 import java.io.ByteArrayInputStream;
 import java.lang.management.ManagementFactory;
 
+import javax.management.Attribute;
 import javax.management.InstanceNotFoundException;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
@@ -390,6 +391,148 @@ public class AgentTest implements IExceptionLogger, IAgentOutput {
 
 		assertEquals(Boolean.FALSE, writeExecutionDataReset);
 		assertNull(loggedException);
+	}
+
+	@Test
+	public void jmx_should_invoke_getExecutionData_and_reset_through_mbean_server()
+			throws Exception {
+		options.setJmx(true);
+		final Agent agent = createAgent();
+		agent.startup();
+		try {
+			final ObjectName objectName = new ObjectName(
+					"org.jacoco:type=Runtime");
+			final MBeanServer server = ManagementFactory
+					.getPlatformMBeanServer();
+			final boolean[] fooProbes = agent.getData()
+					.getExecutionData(Long.valueOf(0x12345678L), "Foo", 2)
+					.getProbes();
+			fooProbes[0] = true;
+
+			final byte[] firstDump = (byte[]) server.invoke(objectName,
+					"getExecutionData", new Object[] { Boolean.FALSE },
+					new String[] { boolean.class.getName() });
+			final ExecFileLoader firstLoader = loadExecutionData(firstDump);
+			assertTrue(firstLoader.getExecutionDataStore().get(0x12345678L)
+					.getProbes()[0]);
+			assertFalse(firstLoader.getExecutionDataStore().get(0x12345678L)
+					.getProbes()[1]);
+			assertEquals("test", firstLoader.getSessionInfoStore().getInfos()
+					.get(0).getId());
+			assertTrue(fooProbes[0]);
+
+			server.invoke(objectName, "reset", new Object[0], new String[0]);
+			assertFalse(fooProbes[0]);
+
+			final byte[] afterResetDump = (byte[]) server.invoke(objectName,
+					"getExecutionData", new Object[] { Boolean.FALSE },
+					new String[] { boolean.class.getName() });
+			final ExecFileLoader afterResetLoader = loadExecutionData(
+					afterResetDump);
+			assertTrue(afterResetLoader.getExecutionDataStore().getContents()
+					.isEmpty());
+
+			final boolean[] barProbes = agent.getData()
+					.getExecutionData(Long.valueOf(0x22334455L), "Bar", 2)
+					.getProbes();
+			barProbes[1] = true;
+
+			final byte[] resetDump = (byte[]) server.invoke(objectName,
+					"getExecutionData", new Object[] { Boolean.TRUE },
+					new String[] { boolean.class.getName() });
+			final ExecFileLoader resetLoader = loadExecutionData(resetDump);
+			assertNull(resetLoader.getExecutionDataStore().get(0x12345678L));
+			assertFalse(resetLoader.getExecutionDataStore().get(0x22334455L)
+					.getProbes()[0]);
+			assertTrue(resetLoader.getExecutionDataStore().get(0x22334455L)
+					.getProbes()[1]);
+			assertFalse(barProbes[1]);
+
+			final byte[] consecutiveDump = (byte[]) server.invoke(objectName,
+					"getExecutionData", new Object[] { Boolean.FALSE },
+					new String[] { boolean.class.getName() });
+			final ExecFileLoader consecutiveLoader = loadExecutionData(
+					consecutiveDump);
+			assertTrue(consecutiveLoader.getExecutionDataStore().getContents()
+					.isEmpty());
+		} finally {
+			agent.shutdown();
+		}
+	}
+
+	@Test
+	public void jmx_should_get_and_set_session_id_and_invoke_dump()
+			throws Exception {
+		options.setJmx(true);
+		final Agent agent = createAgent();
+		agent.startup();
+		try {
+			final ObjectName objectName = new ObjectName(
+					"org.jacoco:type=Runtime");
+			final MBeanServer server = ManagementFactory
+					.getPlatformMBeanServer();
+
+			assertEquals("test", server.getAttribute(objectName, "SessionId"));
+			server.setAttribute(objectName,
+					new Attribute("SessionId", "jmx-session"));
+			assertEquals("jmx-session",
+					server.getAttribute(objectName, "SessionId"));
+			assertEquals("jmx-session", agent.getSessionId());
+
+			server.invoke(objectName, "dump", new Object[] { Boolean.TRUE },
+					new String[] { boolean.class.getName() });
+			assertEquals(Boolean.TRUE, writeExecutionDataReset);
+		} finally {
+			agent.shutdown();
+		}
+	}
+
+	@Test
+	public void getExecutionData_consecutive_dumps_after_reset_should_contain_no_old_hits()
+			throws Exception {
+		final Agent agent = createAgent();
+		agent.startup();
+		agent.getData().getExecutionData(Long.valueOf(0x12345678L), "Foo", 1)
+				.getProbes()[0] = true;
+
+		final ExecFileLoader firstLoader = loadExecutionData(
+				agent.getExecutionData(true));
+		assertEquals("Foo",
+				firstLoader.getExecutionDataStore().get(0x12345678L).getName());
+
+		final ExecFileLoader secondLoader = loadExecutionData(
+				agent.getExecutionData(true));
+		assertTrue(
+				secondLoader.getExecutionDataStore().getContents().isEmpty());
+
+		final ExecFileLoader thirdLoader = loadExecutionData(
+				agent.getExecutionData(false));
+		assertTrue(thirdLoader.getExecutionDataStore().getContents().isEmpty());
+	}
+
+	@Test
+	public void dump_with_none_output_and_reset_should_remain_noop()
+			throws Exception {
+		options.setOutput(OutputMode.none);
+		final Agent agent = new Agent(options, this);
+		agent.startup();
+		final boolean[] probes = agent.getData()
+				.getExecutionData(Long.valueOf(0x12345678L), "Foo", 1)
+				.getProbes();
+		probes[0] = true;
+
+		agent.dump(true);
+
+		assertTrue(probes[0]);
+		agent.shutdown();
+		assertNull(loggedException);
+	}
+
+	private ExecFileLoader loadExecutionData(final byte[] data)
+			throws Exception {
+		final ExecFileLoader loader = new ExecFileLoader();
+		loader.load(new ByteArrayInputStream(data));
+		return loader;
 	}
 
 	private Agent createAgent() {
