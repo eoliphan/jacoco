@@ -283,10 +283,13 @@ for rejected designs.
   -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
   -Dmaven.javadoc.skip=true
 
-# Java 21 fork mode (-Ptia-fork activates Java 21 compilation, src-java21 roots, and disables animal-sniffer):
+# Java 21 fork mode (-Ptia-fork activates Java 21 compilation, src-java21 roots, companion modules, and disables animal-sniffer):
 ./mvnw clean verify -Ptia-fork,self-coverage-check \
   -pl jacoco-maven-plugin,org.jacoco.core.test,org.jacoco.agent.rt.test,org.jacoco.examples.test,org.jacoco.doc -am \
   -Dmaven.javadoc.skip=true
+
+# Java 21 TIA companion modules (JUnit Jupiter + jqwik tests, license headers, and Spotless checks):
+./mvnw verify -Ptia-fork -pl org.jacoco.tia,org.jacoco.tia.test -am -Djacoco.skip=true
 
 # Java 1.5 API compatibility check (enforced in upstream release builds; skipped under -Ptia-fork):
 ./mvnw animal-sniffer:check@enforce-java-api-compatibility -Prelease -pl org.jacoco.core,org.jacoco.agent.rt
@@ -296,6 +299,7 @@ for rejected designs.
 
 # 4. Formatting & EPL-2.0 license header gates (run ./mvnw spotless:apply to auto-format)
 ./mvnw validate spotless:check -pl org.jacoco.core,org.jacoco.agent.rt,org.jacoco.core.test,org.jacoco.agent.rt.test
+./mvnw validate spotless:check -Ptia-fork -pl org.jacoco.tia,org.jacoco.tia.test
 
 # 5. JMH benchmarks
 ./mvnw package -pl org.jacoco.benchmarks -am -Djacoco.skip=true -DskipTests

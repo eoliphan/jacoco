@@ -111,13 +111,41 @@ jobs:
             -Djvm.args="-Xverify:all" \
             -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
 
-      - name: Run org.jacoco.tia.test (if present)
+      - name: Build, validate & test org.jacoco.tia modules (Java 21 tia-fork mode)
         run: |
-          if [ -d "org.jacoco.tia.test" ]; then
-            ./mvnw -V -B -e test -Ptia-fork -pl org.jacoco.tia.test -am -Djacoco.skip=true
-          else
-            echo "org.jacoco.tia.test not scaffolded yet — skipping."
-          fi
+          set -euo pipefail
+          ./mvnw -V -B -e clean verify -Ptia-fork \
+            -pl org.jacoco.tia,org.jacoco.tia.test -am \
+            -Djacoco.skip=true
+          for report in \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml; do
+            test -s "$report"
+            grep -q 'tests="[1-9][0-9]*"' "$report"
+            grep -q 'errors="0"' "$report"
+            grep -q 'failures="0"' "$report"
+            grep -q 'skipped="0"' "$report"
+          done
+          for class_file in \
+            org.jacoco.tia/target/classes/org/jacoco/tia/ProbeHits.class \
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsTest.class \
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsProperties.class; do
+            javap_out="$(javap -v "$class_file")"
+            grep -Fq "major version: 65" <<< "$javap_out"
+          done
+          {
+            echo "### TIA companion module tests (JDK ${{ matrix.jdk }})"
+            echo '```'
+            cat org.jacoco.tia.test/target/surefire-reports/*.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload TIA Surefire test reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: tia-surefire-reports-jdk${{ matrix.jdk }}
+          path: org.jacoco.tia.test/target/surefire-reports/
+          if-no-files-found: error
 
   workflow-lint:
     name: Workflow Lint (actionlint + shellcheck)

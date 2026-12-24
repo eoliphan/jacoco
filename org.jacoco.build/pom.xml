@@ -1425,11 +1425,15 @@
     <!--
     Explicit Java 21 LTS fork build profile (ADR-0004).
     Activates Java 21 compilation, fork-only src-java21 source roots, companion
-    modules and their dependencies (added in follow-up issues), and disables the
-    Java 1.5 API compatibility check only when this profile is active.
+    modules (org.jacoco.tia and org.jacoco.tia.test), and disables the Java 1.5
+    API compatibility check only when this profile is active.
     -->
     <profile>
       <id>tia-fork</id>
+      <modules>
+        <module>../org.jacoco.tia</module>
+        <module>../org.jacoco.tia.test</module>
+      </modules>
       <properties>
         <tia.fork>true</tia.fork>
         <bytecode.version>21</bytecode.version>
