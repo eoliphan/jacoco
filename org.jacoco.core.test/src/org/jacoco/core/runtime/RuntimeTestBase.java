@@ -231,8 +231,11 @@ public abstract class RuntimeTestBase {
 
 		final ExecutionDataStore afterInit = collectWithReset();
 		assertEquals(1, afterInit.getContents().size());
+		final ExecutionData initData = afterInit.get(classId);
+		assertNotNull(initData);
+		assertEquals(className, initData.getName());
 		assertArrayEquals(new boolean[] { true, false, false, false },
-				afterInit.get(classId).getProbes());
+				initData.getProbes());
 
 		final ExecutionDataStore[] duringReset = new ExecutionDataStore[1];
 		final IOException[] callbackError = new IOException[1];
@@ -251,13 +254,17 @@ public abstract class RuntimeTestBase {
 		}
 		assertNotNull(duringReset[0]);
 		assertEquals(1, duringReset[0].getContents().size());
+		final ExecutionData duringResetData = duringReset[0].get(classId);
+		assertNotNull(duringResetData);
+		assertEquals(className, duringResetData.getName());
 		assertArrayEquals(new boolean[] { false, false, true, false },
-				duringReset[0].get(classId).getProbes());
+				duringResetData.getProbes());
 
 		final ExecutionDataStore afterReturn = collectWithReset();
 		assertEquals(1, afterReturn.getContents().size());
 		final ExecutionData afterReturnData = afterReturn.get(classId);
 		assertNotNull(afterReturnData);
+		assertEquals(className, afterReturnData.getName());
 		assertArrayEquals(new boolean[] { false, false, false, true },
 				afterReturnData.getProbes());
 
