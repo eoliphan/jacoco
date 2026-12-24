@@ -52,7 +52,7 @@ Out of scope for this milestone (tracked in #26 and #27): concurrent `Test invoc
 1. `quiescentCollectionLossless` (ADR-0011): whenever writers stopped, their earlier writes were visible in shared memory, and they stayed stopped through Reset, the collected snapshot captures every visible hit (and every executed hit in a clean interval) without loss.
 2. `quiescentReclamation`: immediately after a quiescent Reset (fused `collectHitsAndReset` or standalone `reset()`), zero stale probe bits remain in `liveProbes` and all write buffers are empty.
 3. `noCyclicLockWait`: no self-wait or cyclic lock wait exists across `getExecutionData`, fused `collectHitsAndReset`, `reset`, and consumer delivery; the collector never holds `ConsumerLock` and releases `StoreLock` before delivery.
-4. `snapshotRetentionAndImmutability` (ADR-0013): every created snapshot stays in `pendingSnapshots` until delivery succeeds or failure is recorded in `resolvedIds`, and every delivered record matches its immutable snapshot across later probe writes and Resets.
+4. `snapshotRetentionAndImmutability` (ADR-0013): every created snapshot stays in `pendingSnapshots` until delivery succeeds or failure is recorded in `resolvedIds`, and both pending snapshots and delivered records match the immutable creation-time hits recorded in `immutableSnapshotHits` across later probe writes and Resets.
 5. `deliveryCompletenessSafety` (ADR-0008, ADR-0011, ADR-0013): known delivery loss yields `Incomplete`, uncertain delivery yields `Unknown`, racing writes never yield `Complete` (`Unknown` on `DeliveredOk`), and `Complete` requires both `DeliveredOk` and `wasQuiescent`. Neither known loss nor uncertainty degrades to an empty `Complete` result.
 6. `hitsOnlyForLoadedClasses`: live probe hits exist only for classes registered in `loadedClasses`.
 
@@ -85,20 +85,20 @@ quint run specs/tia_runtime.qnt \
   --max-samples=10000 --max-steps=50 --verbosity=1
 ```
 
-Result (seed `0x794e01b1fb92f3e0`, Rust backend, 2,041 ms, 4,900 traces/s):
+Result (seed `0x677ba4f4899b921c`, Rust backend, 2,154 ms, 4,643 traces/s):
 
 - No invariant counterexample found across 10,000 sampled traces up to 50 steps.
 - Every reachability witness fired in sampled runs:
   - `witnessNominalQuiescentComplete`: 10 / 10,000 (0.10%)
-  - `witnessCachedWriteAcrossReset`: 5,296 / 10,000 (52.96%)
-  - `witnessRacingWriteUnknown`: 1,954 / 10,000 (19.54%)
-  - `witnessFailedDeliveryKnownLoss`: 4,465 / 10,000 (44.65%)
-  - `witnessFailedDeliveryUncertain`: 4,499 / 10,000 (44.99%)
-  - `witnessLookupDuringDelivery`: 4,462 / 10,000 (44.62%)
-  - `witnessResetDuringDelivery`: 6,060 / 10,000 (60.60%)
-  - `witnessUnhitClassSkipped`: 6,552 / 10,000 (65.52%)
+  - `witnessCachedWriteAcrossReset`: 5,265 / 10,000 (52.65%)
+  - `witnessRacingWriteUnknown`: 1,948 / 10,000 (19.48%)
+  - `witnessFailedDeliveryKnownLoss`: 4,451 / 10,000 (44.51%)
+  - `witnessFailedDeliveryUncertain`: 4,579 / 10,000 (45.79%)
+  - `witnessLookupDuringDelivery`: 4,541 / 10,000 (45.41%)
+  - `witnessResetDuringDelivery`: 5,925 / 10,000 (59.25%)
+  - `witnessUnhitClassSkipped`: 6,547 / 10,000 (65.47%)
 
-A deeper 10,000-sample run at `--max-steps=100` (seed `0xd68cdeb368a250f0`, 3,951 ms, 2,531 traces/s) also found no violation and reached all 8 witnesses (`witnessCachedWriteAcrossReset` in 85.48% of traces, `witnessFailedDeliveryKnownLoss` in 55.54%, `witnessFailedDeliveryUncertain` in 54.69%).
+A deeper 10,000-sample run at `--max-steps=100` (seed `0x2e0eeeead4c10386`, 4,252 ms, 2,352 traces/s) also found no violation and reached all 8 witnesses (`witnessCachedWriteAcrossReset` in 85.95% of traces, `witnessFailedDeliveryKnownLoss` in 54.97%, `witnessFailedDeliveryUncertain` in 55.83%).
 
 ### 3. Bounded model checking (`quint verify`)
 
@@ -111,7 +111,7 @@ quint verify specs/tia_runtime.qnt \
   --max-steps=6
 ```
 
-Result: `verified-bounded` within 6 steps (`[ok] No violation found`, 33,270 ms, 14 verification conditions across 21 transitions, `The outcome is: NoError`).
+Result: `verified-bounded` within 6 steps (`[ok] No violation found`, 33,555 ms, 16 verification conditions across 21 transitions, `The outcome is: NoError`).
 
 #### Exhaustive reachability witnesses (TLC `2.19`)
 

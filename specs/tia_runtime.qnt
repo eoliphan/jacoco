@@ -123,7 +123,6 @@ module tia_runtime {
     completeness: Completeness,
     outcome: DeliveryOutcome,
     wasQuiescent: bool,
-    matchesSnapshot: bool,
   }
 
   // =========================================================================
@@ -146,6 +145,7 @@ module tia_runtime {
   var pendingSnapshots: Set[Snapshot]
   var createdIds: Set[SnapshotId]
   var resolvedIds: Set[SnapshotId]
+  var immutableSnapshotHits: SnapshotId -> Set[ProbeHit]
   var lastDelivery: DeliveryRecord
   var allSnapshotsLossless: bool
 
@@ -183,7 +183,6 @@ module tia_runtime {
     completeness: Complete,
     outcome: NoDelivery,
     wasQuiescent: true,
-    matchesSnapshot: true,
   }
 
   pure def emptyWriterState: WriterState = {
@@ -306,6 +305,7 @@ module tia_runtime {
     pendingSnapshots' = Set(),
     createdIds' = Set(),
     resolvedIds' = Set(),
+    immutableSnapshotHits' = Map(),
     lastDelivery' = EMPTY_DELIVERY,
     allSnapshotsLossless' = true,
     cleanInterval' = true,
@@ -338,6 +338,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -374,6 +375,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -416,6 +418,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -453,6 +456,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -497,6 +501,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -534,6 +539,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -570,6 +576,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -604,6 +611,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -642,6 +650,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -693,6 +702,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -730,6 +740,7 @@ module tia_runtime {
       pendingSnapshots' = pendingSnapshots,
       createdIds' = createdIds,
       resolvedIds' = resolvedIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       lastDelivery' = lastDelivery,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
@@ -766,6 +777,7 @@ module tia_runtime {
       nextSnapshotId' = nextSnapshotId + 1,
       pendingSnapshots' = pendingSnapshots.union(Set(snap)),
       createdIds' = createdIds.union(Set(snap.id)),
+      immutableSnapshotHits' = immutableSnapshotHits.put(snap.id, snap.hits),
       allSnapshotsLossless' = if (losslessOk) allSnapshotsLossless else false,
       cleanInterval' = collector.wasQuiescent,
       executedInInterval' = Set(),
@@ -806,6 +818,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -837,6 +850,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -870,6 +884,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     seenCachedWriteAcrossReset' = seenCachedWriteAcrossReset,
@@ -903,6 +918,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -934,6 +950,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -964,6 +981,7 @@ module tia_runtime {
     pendingSnapshots' = pendingSnapshots,
     createdIds' = createdIds,
     resolvedIds' = resolvedIds,
+    immutableSnapshotHits' = immutableSnapshotHits,
     lastDelivery' = lastDelivery,
     allSnapshotsLossless' = allSnapshotsLossless,
     cleanInterval' = cleanInterval,
@@ -986,7 +1004,6 @@ module tia_runtime {
       completeness: comp,
       outcome: DeliveredOk,
       wasQuiescent: snap.wasQuiescent,
-      matchesSnapshot: pendingSnapshots.contains(snap),
     }
     all {
       consumer.phase == ConsBusy,
@@ -1006,6 +1023,7 @@ module tia_runtime {
       resetter' = resetter,
       nextSnapshotId' = nextSnapshotId,
       createdIds' = createdIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
       executedInInterval' = executedInInterval,
@@ -1028,7 +1046,6 @@ module tia_runtime {
       completeness: Incomplete,
       outcome: FailedKnownLoss,
       wasQuiescent: snap.wasQuiescent,
-      matchesSnapshot: pendingSnapshots.contains(snap),
     }
     all {
       consumer.phase == ConsBusy,
@@ -1048,6 +1065,7 @@ module tia_runtime {
       resetter' = resetter,
       nextSnapshotId' = nextSnapshotId,
       createdIds' = createdIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
       executedInInterval' = executedInInterval,
@@ -1070,7 +1088,6 @@ module tia_runtime {
       completeness: Unknown,
       outcome: FailedUncertain,
       wasQuiescent: snap.wasQuiescent,
-      matchesSnapshot: pendingSnapshots.contains(snap),
     }
     all {
       consumer.phase == ConsBusy,
@@ -1090,6 +1107,7 @@ module tia_runtime {
       resetter' = resetter,
       nextSnapshotId' = nextSnapshotId,
       createdIds' = createdIds,
+      immutableSnapshotHits' = immutableSnapshotHits,
       allSnapshotsLossless' = allSnapshotsLossless,
       cleanInterval' = cleanInterval,
       executedInInterval' = executedInInterval,
@@ -1217,21 +1235,24 @@ module tia_runtime {
 
   // 4. Snapshot retention and immutability (ADR-0013):
   //    Every created snapshot remains in pendingSnapshots until delivery
-  //    succeeds or a failure is recorded in resolvedIds, and every delivered
-  //    record matches its immutable snapshot.
+  //    succeeds or a failure is recorded in resolvedIds, and neither pending
+  //    snapshots nor delivered records diverge from the hits captured at creation.
   val snapshotRetentionAndImmutability: bool = and {
     createdIds.forall(id => {
       val inPending = pendingSnapshots.exists(s => s.id == id)
       val isResolved = resolvedIds.contains(id)
       (inPending and not(isResolved)) or (not(inPending) and isResolved)
     }),
-    pendingSnapshots.forall(s => createdIds.contains(s.id)),
+    immutableSnapshotHits.keys() == createdIds,
+    pendingSnapshots.forall(s =>
+      createdIds.contains(s.id) and s.hits == immutableSnapshotHits.get(s.id)
+    ),
     resolvedIds.forall(id => createdIds.contains(id)),
     (consumer.phase != ConsIdle) implies pendingSnapshots.contains(consumer.activeSnap),
     (lastDelivery.outcome != NoDelivery) implies (
       createdIds.contains(lastDelivery.id)
       and resolvedIds.contains(lastDelivery.id)
-      and lastDelivery.matchesSnapshot
+      and lastDelivery.hits == immutableSnapshotHits.get(lastDelivery.id)
     ),
   }
 

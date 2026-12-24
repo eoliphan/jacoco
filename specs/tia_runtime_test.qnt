@@ -290,5 +290,5 @@ module tia_runtime_test {
   // Randomized safety invariant check executed by `quint test` in CI.
   run randomizedAllInvariantsTest =
     init
-      .then(15.reps(_ => step.expect(allInvariants)))
+      .then(25.reps(_ => step.expect(allInvariants)))
 }
