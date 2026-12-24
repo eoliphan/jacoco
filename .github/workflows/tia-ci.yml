@@ -114,13 +114,18 @@ jobs:
       - name: Build, validate & test org.jacoco.tia modules (Java 21 tia-fork mode)
         run: |
           set -euo pipefail
-          ./mvnw -V -B -e verify -Ptia-fork \
+          ./mvnw -V -B -e clean verify -Ptia-fork \
             -pl org.jacoco.tia,org.jacoco.tia.test -am \
             -Djacoco.skip=true
-          test -s org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml
-          test -s org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml
-          grep -q 'tests="[1-9][0-9]*"' org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml
-          grep -q 'tests="[1-9][0-9]*"' org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml
+          for report in \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml; do
+            test -s "$report"
+            grep -q 'tests="[1-9][0-9]*"' "$report"
+            grep -q 'errors="0"' "$report"
+            grep -q 'failures="0"' "$report"
+            grep -q 'skipped="0"' "$report"
+          done
           for class_file in \
             org.jacoco.tia/target/classes/org/jacoco/tia/ProbeHits.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsTest.class \
