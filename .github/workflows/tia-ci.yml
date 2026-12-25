@@ -241,7 +241,8 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: |
           set -euo pipefail
-          ./mvnw -V -B -e clean verify -Ptia-fork,pitest \
+          rm -rf org.jacoco.tia.test/target/pit-reports
+          ./mvnw -V -B -e verify -Ptia-fork,pitest \
             -pl org.jacoco.tia.test -am \
             -Djacoco.skip=true \
             -Dmaven.javadoc.skip=true | tee /tmp/pitest.log
