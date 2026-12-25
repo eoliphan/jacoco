@@ -237,14 +237,55 @@ jobs:
             echo "jcstress suite not configured yet — skipping."
           fi
 
-      - name: Run PIT mutation testing on x86_64 (if profile present)
+      - name: Run PIT mutation testing on x86_64
         if: matrix.arch == 'x86_64'
         run: |
-          if grep -q "<id>pitest</id>" pom.xml org.jacoco.build/pom.xml 2>/dev/null; then
-            ./mvnw -V -B -e test-compile org.pitest:pitest-maven:mutationCoverage -Ppitest -Djacoco.skip=true
-          else
-            echo "pitest profile not configured yet — skipping."
+          set -euo pipefail
+          ./mvnw -V -B -e clean verify -Ptia-fork,pitest \
+            -pl org.jacoco.tia.test -am \
+            -Djacoco.skip=true \
+            -Dmaven.javadoc.skip=true | tee /tmp/pitest.log
+          if grep -Fq 'The requested profile "pitest" could not be activated' /tmp/pitest.log; then
+            echo "ERROR: pitest profile was not activated." >&2
+            exit 1
           fi
+          report="org.jacoco.tia.test/target/pit-reports/mutations.xml"
+          index="org.jacoco.tia.test/target/pit-reports/index.html"
+          test -s "$report"
+          test -s "$index"
+          mutation_count="$(grep -c '<mutation ' "$report" || true)"
+          if [ "$mutation_count" -lt 1 ]; then
+            echo "ERROR: PIT mutation report contains no mutations." >&2
+            exit 1
+          fi
+          mutated_classes="$( (grep -oE '<mutatedClass>[^<]+</mutatedClass>' "$report" || true) | sed 's|<mutatedClass>||;s|</mutatedClass>||' | sort -u )"
+          if [ -z "$mutated_classes" ]; then
+            echo "ERROR: PIT mutation report lists no mutated classes." >&2
+            exit 1
+          fi
+          unrelated="$(printf '%s\n' "$mutated_classes" | grep -Ev '^org\.jacoco\.tia\.ProbeHits$' || true)"
+          if [ -n "$unrelated" ]; then
+            echo "ERROR: PIT report contains mutations outside bounded target:" >&2
+            printf '%s\n' "$unrelated" >&2
+            exit 1
+          fi
+          {
+            echo "### PIT mutation testing (x86_64)"
+            echo "- Bounded target: \`org.jacoco.tia.ProbeHits\`"
+            echo "- Mutated classes:"
+            while IFS= read -r cls; do
+              echo "  - \`${cls}\`"
+            done <<< "$mutated_classes"
+            echo "- Mutations recorded: ${mutation_count}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload PIT mutation report
+        if: matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pit-mutation-report-x86_64
+          path: org.jacoco.tia.test/target/pit-reports/
+          if-no-files-found: error
 
       - name: Build JMH benchmarks smoke check
         if: matrix.arch == 'x86_64'
