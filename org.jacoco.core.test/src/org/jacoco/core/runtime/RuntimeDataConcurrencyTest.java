@@ -236,7 +236,7 @@ public class RuntimeDataConcurrencyTest {
 											buffer.toByteArray()));
 							reader.setSessionInfoVisitor(collector);
 							reader.setExecutionDataVisitor(collector);
-							reader.read();
+							assertFalse(reader.read());
 							collector.assertValid();
 							collectWithResets.incrementAndGet();
 						}
@@ -403,13 +403,13 @@ public class RuntimeDataConcurrencyTest {
 				new ByteArrayInputStream(buffer.toByteArray()));
 		reader.setSessionInfoVisitor(serializedCollector);
 		reader.setExecutionDataVisitor(serializedCollector);
-		reader.read();
+		assertFalse(reader.read());
 		serializedCollector.assertValid(0);
 	}
 
 	private static void assertWithinDeadline(final long deadlineNanos,
 			final String workerLabel) {
-		if (System.nanoTime() > deadlineNanos) {
+		if (deadlineNanos - System.nanoTime() <= 0L) {
 			fail("Timed out during execution in " + workerLabel);
 		}
 	}
