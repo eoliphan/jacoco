@@ -85,6 +85,8 @@ import org.objectweb.asm.util.CheckClassAdapter;
  */
 public class ProbeIdParityTest {
 
+	private static final int MAX_PROBES_PER_FIXTURE = 1024;
+
 	private static final String PKG = "org/jacoco/core/internal/instr/parity/";
 
 	private static final String MIXED_CLASS_V8 = PKG + "MixedClassV8";
@@ -546,6 +548,8 @@ public class ProbeIdParityTest {
 		// bytecode (ID 3 in <init>()V <-> ID 7 in concreteBranch(Z)I).
 		final byte[] swappedCrossMethodBytes = swapProbeIdsInInstrumentedBytecode(
 				instr.instrumentedBytes, 3, 7);
+		verifyBytecode(MIXED_CLASS_V8 + " (swapped cross-method)",
+				swappedCrossMethodBytes);
 		final ProbeLayout swappedCrossMethodLayout = extractInstrumentationLayout(
 				swappedCrossMethodBytes, MIXED_CLASS_V8,
 				instr.accessorProbeCount);
@@ -560,6 +564,8 @@ public class ProbeIdParityTest {
 		// bytecode (ID 9 <-> ID 10 in concreteJoin(Z)I).
 		final byte[] swappedSameMethodBytes = swapProbeIdsInInstrumentedBytecode(
 				instr.instrumentedBytes, 9, 10);
+		verifyBytecode(MIXED_CLASS_V8 + " (swapped same-method)",
+				swappedSameMethodBytes);
 		final ProbeLayout swappedSameMethodLayout = extractInstrumentationLayout(
 				swappedSameMethodBytes, MIXED_CLASS_V8,
 				instr.accessorProbeCount);
@@ -569,6 +575,28 @@ public class ProbeIdParityTest {
 				swappedSameMethodLayout.getProbeCount());
 		assertParityDetectsMismatch("bytecode-swapped-same-method",
 				swappedSameMethodLayout, analysisLayout, "Probe ID 9");
+
+		// Case 3: Swap two Probe IDs in a Java 11 Condy interface (ID 3 in
+		// defaultBranch(Z)I <-> ID 5 in defaultJoin(Z)I).
+		final byte[] intfOriginalBytes = createInterfaceBytes(Opcodes.V11,
+				INTERFACE_V11_WITH_CLINIT, true, true, true);
+		final InstrumentationResult intfInstr = instrumentAndExtractLayout(
+				intfOriginalBytes, INTERFACE_V11_WITH_CLINIT);
+		final ProbeCounter intfCounter = countProbes(intfOriginalBytes);
+		final ProbeLayout intfAnalysisLayout = analyzeAndExtractLayout(
+				intfOriginalBytes, INTERFACE_V11_WITH_CLINIT);
+		final byte[] swappedIntfBytes = swapProbeIdsInInstrumentedBytecode(
+				intfInstr.instrumentedBytes, 3, 5);
+		verifyBytecode(INTERFACE_V11_WITH_CLINIT + " (swapped)",
+				swappedIntfBytes);
+		final ProbeLayout swappedIntfLayout = extractInstrumentationLayout(
+				swappedIntfBytes, INTERFACE_V11_WITH_CLINIT,
+				intfInstr.accessorProbeCount);
+		assertEquals(intfCounter.getCount(), swappedIntfLayout.getProbeCount());
+		assertEquals(intfAnalysisLayout.getProbeCount(),
+				swappedIntfLayout.getProbeCount());
+		assertParityDetectsMismatch("bytecode-swapped-java11-interface",
+				swappedIntfLayout, intfAnalysisLayout, "Probe ID 3");
 	}
 
 	// === Core parity verification helpers ===
@@ -987,6 +1015,9 @@ public class ProbeIdParityTest {
 							+ " must cover exactly one method",
 					1, coveredMethods.size());
 			final IMethodCoverage method = coveredMethods.get(0);
+			assertFalse(className + ": method " + method.getName()
+					+ method.getDesc() + " must carry line number information",
+					method.getFirstLine() == ISourceNode.UNKNOWN_LINE);
 
 			final List<Integer> coveredLines = new ArrayList<Integer>();
 			for (int lineNr = method.getFirstLine(); lineNr <= method
@@ -1014,7 +1045,7 @@ public class ProbeIdParityTest {
 	private int measureAnalyzerProbeCount(final byte[] originalBytes,
 			final long classId, final String className) throws IOException {
 		int length = 0;
-		while (true) {
+		while (length <= MAX_PROBES_PER_FIXTURE) {
 			try {
 				analyzeSingle(originalBytes, classId, className,
 						new boolean[length]);
@@ -1025,6 +1056,10 @@ public class ProbeIdParityTest {
 				}
 				length++;
 			}
+		}
+		if (length > MAX_PROBES_PER_FIXTURE) {
+			fail(className + ": Analyzer probe count exceeded bound "
+					+ MAX_PROBES_PER_FIXTURE);
 		}
 
 		// Confirm a trailing probe slot beyond the discovered count has no
@@ -1323,6 +1358,8 @@ public class ProbeIdParityTest {
 					.getFirst(); insn != null; insn = insn.getNext()) {
 				if (isProbeWriteStart(insn, probeVar)) {
 					final AbstractInsnNode pushInsn = insn.getNext();
+					final AbstractInsnNode bastoreInsn = pushInsn.getNext()
+							.getNext();
 					final int id = decodeIntPush(pushInsn);
 					if (id == idA) {
 						method.instructions.set(pushInsn, createIntPush(idB));
@@ -1331,6 +1368,7 @@ public class ProbeIdParityTest {
 						method.instructions.set(pushInsn, createIntPush(idA));
 						swappedCountB++;
 					}
+					insn = bastoreInsn;
 				}
 			}
 		}
