@@ -14,6 +14,7 @@ package org.jacoco.tia.itf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -186,6 +187,22 @@ class ItfTraceLoaderTest {
 	}
 
 	@Test
+	void rejects_invalid_utf8_bytes_from_input_stream() {
+		final byte[] invalidUtf8 = new byte[] { '{', '"', (byte) 0xFF, '"',
+				'}' };
+		assertThrows(IOException.class, () -> ItfTraceLoader
+				.load(new ByteArrayInputStream(invalidUtf8)));
+	}
+
+	@Test
+	void rejects_non_ascii_digits_in_unicode_escape() {
+		final String json = "{\"vars\":[\"x\"],\"states\":[{\"x\":\"\\u\u0660\u0660\u0664\u0661\"}]}";
+		final ItfTraceException ex = assertThrows(ItfTraceException.class,
+				() -> ItfTraceLoader.parse(json));
+		assertTrue(ex.getMessage().contains("Invalid hex digit"));
+	}
+
+	@Test
 	void fails_when_resource_or_file_is_missing(@TempDir final Path tempDir) {
 		final IOException missingResource = assertThrows(IOException.class,
 				() -> ItfTraceLoader.loadResource(ItfTraceLoaderTest.class,
@@ -223,6 +240,7 @@ class ItfTraceLoaderTest {
 		final String fullJson;
 		try (var stream = ItfTraceLoaderTest.class
 				.getResourceAsStream("sample-trace.itf.json")) {
+			assertNotNull(stream);
 			fullJson = new String(stream.readAllBytes(),
 					StandardCharsets.UTF_8);
 		}

@@ -208,7 +208,7 @@ final class JsonParser {
 				throw error("Truncated unicode escape sequence in JSON string");
 			}
 			final char ch = advance();
-			final int digit = Character.digit(ch, 16);
+			final int digit = asciiHexDigit(ch);
 			if (digit < 0) {
 				throw error("Invalid hex digit '" + ch
 						+ "' in unicode escape sequence");
@@ -216,6 +216,19 @@ final class JsonParser {
 			codeUnit = (codeUnit << 4) | digit;
 		}
 		return (char) codeUnit;
+	}
+
+	private static int asciiHexDigit(final char ch) {
+		if (ch >= '0' && ch <= '9') {
+			return ch - '0';
+		}
+		if (ch >= 'a' && ch <= 'f') {
+			return ch - 'a' + 10;
+		}
+		if (ch >= 'A' && ch <= 'F') {
+			return ch - 'A' + 10;
+		}
+		return -1;
 	}
 
 	private JsonNode parseLiteral(final String expected, final JsonNode node) {

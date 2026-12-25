@@ -16,6 +16,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -113,8 +115,11 @@ public final class ItfTraceLoader {
 	 */
 	public static ItfTrace load(final InputStream input) throws IOException {
 		Objects.requireNonNull(input, "input must not be null");
-		final String content = new String(input.readAllBytes(),
-				StandardCharsets.UTF_8);
+		final byte[] bytes = input.readAllBytes();
+		final String content = StandardCharsets.UTF_8.newDecoder()
+				.onMalformedInput(CodingErrorAction.REPORT)
+				.onUnmappableCharacter(CodingErrorAction.REPORT)
+				.decode(ByteBuffer.wrap(bytes)).toString();
 		return parse(content);
 	}
 
@@ -372,37 +377,29 @@ public final class ItfTraceLoader {
 
 	private static ItfValue decodeValue(final JsonNode node,
 			final String path) {
-		if (node instanceof final JsonBool bool) {
-			return ItfValue.of(bool.value);
-		}
-		if (node instanceof final JsonString str) {
-			return ItfValue.of(str.value());
-		}
-		if (node instanceof final JsonNumber num) {
+		return switch (node) {
+		case final JsonBool bool -> ItfValue.of(bool.value);
+		case final JsonString str -> ItfValue.of(str.value());
+		case final JsonNumber num -> {
 			if (!num.integer()) {
 				throw new ItfTraceException("Unsupported ITF value at " + path
 						+ ": non-integer JSON number '" + num.raw() + "'");
 			}
-			return ItfValue.of(num.toBigInteger());
+			yield ItfValue.of(num.toBigInteger());
 		}
-		if (node instanceof JsonNull) {
-			throw new ItfTraceException(
-					"Unsupported ITF value at " + path + ": null");
-		}
-		if (node instanceof final JsonArray array) {
+		case JsonNull ignored -> throw new ItfTraceException(
+				"Unsupported ITF value at " + path + ": null");
+		case final JsonArray array -> {
 			final List<ItfValue> elements = new ArrayList<>(
 					array.elements().size());
 			for (int i = 0; i < array.elements().size(); i++) {
 				elements.add(decodeValue(array.elements().get(i),
 						path + "[" + i + "]"));
 			}
-			return new ItfValue.ListVal(elements);
+			yield new ItfValue.ListVal(elements);
 		}
-		if (node instanceof final JsonObject obj) {
-			return decodeObjectValue(obj, path);
-		}
-		throw new ItfTraceException(
-				"Unsupported JSON node at " + path + ": " + node);
+		case final JsonObject obj -> decodeObjectValue(obj, path);
+		};
 	}
 
 	private static ItfValue decodeObjectValue(final JsonObject obj,
@@ -464,7 +461,7 @@ public final class ItfTraceLoader {
 					+ ": expected JSON array, found "
 					+ describeJsonNode(payload));
 		}
-		final List<ItfValue> elements = new ArrayList<>(
+		final Set<ItfValue> elements = new LinkedHashSet<>(
 				array.elements().size());
 		for (int i = 0; i < array.elements().size(); i++) {
 			elements.add(decodeValue(array.elements().get(i),
