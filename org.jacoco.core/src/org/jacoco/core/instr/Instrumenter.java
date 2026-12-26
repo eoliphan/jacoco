@@ -29,7 +29,10 @@ import org.jacoco.core.internal.InputStreams;
 import org.jacoco.core.internal.Pack200Streams;
 import org.jacoco.core.internal.data.CRC64;
 import org.jacoco.core.internal.flow.ClassProbesAdapter;
+import org.jacoco.core.internal.flow.ClassProbesVisitor;
 import org.jacoco.core.internal.flow.EntryProbePolicy;
+import org.jacoco.core.internal.flow.IProbeLayoutObserver;
+import org.jacoco.core.internal.flow.ProbeLayoutFingerprintVisitor;
 import org.jacoco.core.internal.instr.ClassInstrumenter;
 import org.jacoco.core.internal.instr.IProbeArrayStrategy;
 import org.jacoco.core.internal.instr.InstrSupport;
@@ -38,7 +41,6 @@ import org.jacoco.core.internal.instr.ProbeCounter;
 import org.jacoco.core.internal.instr.SignatureRemover;
 import org.jacoco.core.runtime.IExecutionDataAccessorGenerator;
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 
 /**
@@ -51,6 +53,8 @@ public class Instrumenter {
 	private final SignatureRemover signatureRemover;
 
 	private volatile boolean entryProbes;
+
+	private volatile IProbeLayoutObserver probeLayoutObserver;
 
 	/**
 	 * Creates a new instance based on the given runtime.
@@ -87,6 +91,19 @@ public class Instrumenter {
 		entryProbes = flag;
 	}
 
+	/**
+	 * Registers an optional observer notified with each instrumented class's
+	 * computed {@link org.jacoco.core.internal.flow.ProbeLayoutInfo} during
+	 * instrumentation. Default is <code>null</code> (disabled).
+	 *
+	 * @param observer
+	 *            observer to notify, or <code>null</code> to disable layout
+	 *            fingerprinting during instrumentation
+	 */
+	public void setProbeLayoutObserver(final IProbeLayoutObserver observer) {
+		probeLayoutObserver = observer;
+	}
+
 	private byte[] instrument(final byte[] source) {
 		final long classId = CRC64.classId(source);
 		final ClassReader reader = InstrSupport.classReaderFor(source);
@@ -100,24 +117,45 @@ public class Instrumenter {
 		final int version = InstrSupport.getMajorVersion(reader);
 		final EntryProbePolicy policy = entryProbes ? EntryProbePolicy.SELECTIVE
 				: EntryProbePolicy.NONE;
+		final IProbeLayoutObserver observer = probeLayoutObserver;
 		final IProbeArrayStrategy strategy;
-		final ClassVisitor visitor;
+		final ClassProbesAdapter adapter;
+		final ProbeLayoutFingerprintVisitor fingerprintVisitor;
 		if (policy.isClassEligible(reader.getAccess())) {
 			final ProbeCounter counter = ProbeCounter.count(reader, policy);
 			strategy = ProbeArrayStrategyFactory.createFor(classId, reader,
 					accessorGenerator, counter);
-			visitor = new ClassProbesAdapter(
-					new ClassInstrumenter(strategy, writer),
+			final ClassProbesVisitor classInstrumenter = new ClassInstrumenter(
+					strategy, writer);
+			fingerprintVisitor = observer == null ? null
+					: new ProbeLayoutFingerprintVisitor(classInstrumenter,
+							classId, policy);
+			final ClassProbesVisitor target = fingerprintVisitor == null
+					? classInstrumenter
+					: fingerprintVisitor;
+			adapter = new ClassProbesAdapter(target,
 					InstrSupport.needsFrames(version), policy,
 					counter.getStandardCount());
 		} else {
 			strategy = ProbeArrayStrategyFactory.createFor(classId, reader,
 					accessorGenerator);
-			visitor = new ClassProbesAdapter(
-					new ClassInstrumenter(strategy, writer),
+			final ClassProbesVisitor classInstrumenter = new ClassInstrumenter(
+					strategy, writer);
+			fingerprintVisitor = observer == null ? null
+					: new ProbeLayoutFingerprintVisitor(classInstrumenter,
+							classId, policy);
+			final ClassProbesVisitor target = fingerprintVisitor == null
+					? classInstrumenter
+					: fingerprintVisitor;
+			adapter = new ClassProbesAdapter(target,
 					InstrSupport.needsFrames(version));
 		}
-		reader.accept(visitor, ClassReader.EXPAND_FRAMES);
+		reader.accept(adapter, ClassReader.EXPAND_FRAMES);
+		if (fingerprintVisitor != null) {
+			observer.onProbeLayout(fingerprintVisitor.buildLayout(
+					adapter.getStandardProbeCount(),
+					adapter.getEntryProbeCount()));
+		}
 		return writer.toByteArray();
 	}
 
