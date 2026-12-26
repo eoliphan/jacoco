@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -876,6 +877,11 @@ class ProbeMappingCacheTest {
 		final Instrumenter instrumenter = new Instrumenter(new LoggerRuntime());
 		final byte[] instrumentedBytes = instrumenter.instrument(classBytes,
 				className);
+		final IllegalArgumentException fpInstrumentedError = assertThrows(
+				IllegalArgumentException.class, () -> ProbeLayoutFingerprint
+						.compute(instrumentedBytes, EntryProbePolicy.NONE));
+		assertTrue(fpInstrumentedError.getMessage()
+				.contains("Cannot process instrumented class"));
 		final ProbeMappingResult instrumentedResult = cache.resolve(
 				instrumentedBytes, FilterPolicy.STANDARD,
 				new ProbeEvidence(

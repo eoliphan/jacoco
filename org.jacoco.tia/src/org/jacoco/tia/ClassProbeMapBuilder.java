@@ -93,7 +93,7 @@ final class ClassProbeMapBuilder {
 			final LayoutAnalysis layout = analyzeLayout(reader, classId,
 					entryProbePolicy, false);
 			return layout.fingerprint;
-		} catch (final IllegalStateException e) {
+		} catch (final InstrumentedClassException e) {
 			throw new IllegalArgumentException(e.getMessage(), e);
 		} catch (final RuntimeException e) {
 			throw new IllegalArgumentException(
@@ -105,15 +105,6 @@ final class ClassProbeMapBuilder {
 			final byte[] classBytesSha256, final long classId,
 			final CacheRuntimeInfo runtimeInfo, final FilterPolicy filterPolicy,
 			final EntryProbePolicy entryProbePolicy) {
-		if (originalClassBytes.length < 8) {
-			return BuildOutcome.failure(UnavailableReason.INVALID_CLASS_BYTES,
-					"Class bytes are too short to be a valid class file");
-		}
-		if (filterPolicy != FilterPolicy.STANDARD) {
-			return BuildOutcome.failure(
-					UnavailableReason.UNSUPPORTED_FILTER_POLICY,
-					"Unsupported filter policy: " + filterPolicy);
-		}
 		final ClassReader reader;
 		try {
 			reader = safeClassReaderFor(originalClassBytes);
@@ -435,7 +426,8 @@ final class ClassProbeMapBuilder {
 			methodStarts.add(Integer.valueOf(nextExpectedStandardProbe));
 			filteredMethods.add(Boolean.TRUE);
 
-			final StaticInstructionsBuilder builder = new StaticInstructionsBuilder();
+			final StaticInstructionsBuilder builder = new StaticInstructionsBuilder(
+					computeMethodMap);
 			return new StaticMethodVisitor(name, desc, methodIndex, builder);
 		}
 
@@ -745,14 +737,30 @@ final class ClassProbeMapBuilder {
 
 	private static final class StaticInstructionsBuilder {
 
+		private final boolean trackCfg;
 		private int currentLine = ISourceNode.UNKNOWN_LINE;
 		private int currentInsnIndex = -1;
 		private int currentOpcode = -1;
 		private StaticInstruction currentInsn;
-		private final Map<AbstractInsnNode, StaticInstruction> instructions = new HashMap<>();
-		private final Map<Label, StaticInstruction> labelInstructions = new IdentityHashMap<>();
-		private final List<Label> currentLabels = new ArrayList<>(2);
-		private final List<Jump> jumps = new ArrayList<>();
+		private final Map<AbstractInsnNode, StaticInstruction> instructions;
+		private final Map<Label, StaticInstruction> labelInstructions;
+		private final List<Label> currentLabels;
+		private final List<Jump> jumps;
+
+		StaticInstructionsBuilder(final boolean trackCfg) {
+			this.trackCfg = trackCfg;
+			if (trackCfg) {
+				this.instructions = new HashMap<>();
+				this.labelInstructions = new IdentityHashMap<>();
+				this.currentLabels = new ArrayList<>(2);
+				this.jumps = new ArrayList<>();
+			} else {
+				this.instructions = null;
+				this.labelInstructions = null;
+				this.currentLabels = null;
+				this.jumps = null;
+			}
+		}
 
 		void setCurrentLine(final int line) {
 			currentLine = line;
@@ -771,6 +779,9 @@ final class ClassProbeMapBuilder {
 		}
 
 		void addLabel(final Label label) {
+			if (!trackCfg) {
+				return;
+			}
 			currentLabels.add(label);
 			if (!LabelInfo.isSuccessor(label)) {
 				noSuccessor();
@@ -778,9 +789,12 @@ final class ClassProbeMapBuilder {
 		}
 
 		void addInstruction(final AbstractInsnNode node) {
-			final StaticInstruction insn = new StaticInstruction(currentLine);
 			currentInsnIndex++;
 			currentOpcode = node.getOpcode();
+			if (!trackCfg) {
+				return;
+			}
+			final StaticInstruction insn = new StaticInstruction(currentLine);
 			final int labelCount = currentLabels.size();
 			if (labelCount > 0) {
 				for (int i = labelCount; --i >= 0;) {
@@ -796,15 +810,21 @@ final class ClassProbeMapBuilder {
 		}
 
 		void noSuccessor() {
-			currentInsn = null;
+			if (trackCfg) {
+				currentInsn = null;
+			}
 		}
 
 		void addJump(final Label target, final int branch) {
-			jumps.add(new Jump(currentInsn, target, branch));
+			if (trackCfg) {
+				jumps.add(new Jump(currentInsn, target, branch));
+			}
 		}
 
 		void addProbe(final int probeId, final int branch) {
-			currentInsn.addProbeBranch(probeId, branch);
+			if (trackCfg) {
+				currentInsn.addProbeBranch(probeId, branch);
+			}
 		}
 
 		Map<AbstractInsnNode, StaticInstruction> getInstructions() {

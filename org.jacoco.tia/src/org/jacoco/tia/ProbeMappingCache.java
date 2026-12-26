@@ -157,10 +157,31 @@ public final class ProbeMappingCache {
 				.sha256(originalClassBytes);
 
 		final ClassProbeMap fastHit = entries.get(requestedKey);
-		if (fastHit != null
-				&& fastHit.matchesClassBytesDigest(classBytesSha256)) {
-			hits.incrementAndGet();
-			return fastHit.resolve(originalClassBytes, probeHits);
+		if (fastHit != null) {
+			if (fastHit.matchesClassBytesDigest(classBytesSha256)) {
+				hits.incrementAndGet();
+				return fastHit.resolve(originalClassBytes, probeHits);
+			}
+			// Do not hold the ConcurrentHashMap bucket lock while validating
+			// mismatched class bytes (e.g., Java 8/9 header alias or CRC64
+			// collision against an already-cached layout).
+			misses.incrementAndGet();
+			final ClassProbeMapBuilder.BuildOutcome outcome = ClassProbeMapBuilder
+					.build(originalClassBytes, classBytesSha256, actualClassId,
+							runtimeInfo, filterPolicy,
+							evidence.entryProbePolicy());
+			if (!outcome.isSuccess()) {
+				return new ProbeMappingResult.Unavailable(outcome.errorReason(),
+						outcome.errorDetail());
+			}
+			final ClassProbeMap built = outcome.map();
+			final ProbeMappingResult.Unavailable mismatch = validateAgainstEvidence(
+					built.key(), probeHits, evidence.layoutFingerprint());
+			if (mismatch != null) {
+				return mismatch;
+			}
+			builds.incrementAndGet();
+			return built.resolve(originalClassBytes, probeHits);
 		}
 
 		final AtomicReference<ClassProbeMap> resolvedMap = new AtomicReference<>();

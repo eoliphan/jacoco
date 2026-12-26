@@ -45,6 +45,11 @@ final class ClassProbeMap {
 			final int[] methodProbeOffsets, final boolean[] filteredMethods,
 			final int[] standardProbeToMethod, final int[] tailProbeToMethod,
 			final boolean staticMappingSupported) {
+		if (methodProbeOffsets.length != methods.length + 1
+				|| methodProbeOffsets[methods.length] != standardProbeCount) {
+			throw new IllegalArgumentException(
+					"Inconsistent methodProbeOffsets for " + key.className());
+		}
 		this.key = key;
 		this.classBytesSha256 = classBytesSha256;
 		this.standardProbeCount = standardProbeCount;
@@ -64,52 +69,13 @@ final class ClassProbeMap {
 		return MessageDigest.isEqual(this.classBytesSha256, candidateSha256);
 	}
 
-	int standardProbeCount() {
-		return standardProbeCount;
-	}
-
 	int totalProbeCount() {
 		return standardProbeCount + tailProbeToMethod.length;
 	}
 
-	int methodCount() {
-		return methods.length;
-	}
-
-	int methodStandardProbeStart(final int methodIndex) {
-		return methodProbeOffsets[methodIndex];
-	}
-
-	int methodStandardProbeEnd(final int methodIndex) {
-		return methodProbeOffsets[methodIndex + 1];
-	}
-
-	boolean isMethodFiltered(final int methodIndex) {
-		return filteredMethods[methodIndex];
-	}
-
-	boolean hasTailProbes() {
-		return tailProbeToMethod.length > 0;
-	}
-
 	ProbeMappingResult resolve(final byte[] originalClassBytes,
 			final ProbeHits probeHits) {
-		final int totalCount = totalProbeCount();
 		final List<Integer> hitIds = probeHits.hitProbeIds();
-		for (final Integer boxedId : hitIds) {
-			if (boxedId == null) {
-				return new ProbeMappingResult.Unavailable(
-						UnavailableReason.INVALID_PROBE_ID,
-						"Null probe ID in hitProbeIds for " + key.className());
-			}
-			final int probeId = boxedId.intValue();
-			if (probeId < 0 || probeId >= totalCount) {
-				return new ProbeMappingResult.Unavailable(
-						UnavailableReason.INVALID_PROBE_ID,
-						"Probe ID " + probeId + " out of bounds [0, "
-								+ totalCount + ") for " + key.className());
-			}
-		}
 
 		final Set<MethodId> hitMethods;
 		if (staticMappingSupported) {
@@ -141,11 +107,12 @@ final class ClassProbeMap {
 			return Set.of();
 		}
 		final Set<MethodId> result = new HashSet<>();
-		for (final Integer boxedId : hitIds) {
-			final int probeId = boxedId.intValue();
+		for (final int probeId : hitIds) {
 			if (probeId < standardProbeCount) {
 				final int methodIndex = standardProbeToMethod[probeId];
-				if (methodIndex >= 0) {
+				if (methodIndex >= 0 && !filteredMethods[methodIndex]
+						&& probeId >= methodProbeOffsets[methodIndex]
+						&& probeId < methodProbeOffsets[methodIndex + 1]) {
 					result.add(methods[methodIndex]);
 				}
 			}
@@ -158,8 +125,7 @@ final class ClassProbeMap {
 			return Set.of();
 		}
 		final Set<MethodId> result = new HashSet<>();
-		for (final Integer boxedId : hitIds) {
-			final int probeId = boxedId.intValue();
+		for (final int probeId : hitIds) {
 			if (probeId >= standardProbeCount) {
 				final int tailSlot = probeId - standardProbeCount;
 				final int methodIndex = tailProbeToMethod[tailSlot];
@@ -175,8 +141,8 @@ final class ClassProbeMap {
 			final byte[] originalClassBytes, final List<Integer> hitIds)
 			throws IOException {
 		final boolean[] probes = new boolean[totalProbeCount()];
-		for (final Integer boxedId : hitIds) {
-			probes[boxedId.intValue()] = true;
+		for (final int probeId : hitIds) {
+			probes[probeId] = true;
 		}
 		final ExecutionDataStore store = new ExecutionDataStore();
 		store.put(new ExecutionData(key.classId(), key.className(), probes));
