@@ -204,6 +204,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.run_heavy) ||
       contains(github.event.pull_request.labels.*.name, 'run-heavy-ci')
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -255,7 +256,7 @@ jobs:
           smoke_report="${results_dir}/org.jacoco.tia.jcstress.VolatilePublicationSmokeStress.html"
           test -s "$index"
           test -s "$smoke_report"
-          pass_rate="$( (grep -oE 'Overall pass rate:</b> [0-9]+/[0-9]+' "$index" || true) | sed 's|Overall pass rate:</b> ||' )"
+          pass_rate="$( (grep -oE 'Overall pass rate:</b> [0-9]+/[0-9]+' "$index" || true) | sed 's|Overall pass rate:</b> ||' | head -n 1 )"
           if [ -z "$pass_rate" ]; then
             echo "ERROR: jcstress report is missing Overall pass rate." >&2
             exit 1
@@ -278,7 +279,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload jcstress outcomes
-        if: steps.jcstress.outcome == 'success' || steps.jcstress.outcome == 'failure'
+        if: (success() || failure()) && (steps.jcstress.outcome == 'success' || steps.jcstress.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: jcstress-outcomes-${{ matrix.arch }}
