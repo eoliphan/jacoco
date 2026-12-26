@@ -189,10 +189,16 @@ public final class AgentOptions {
 	 */
 	public static final String JMX = "jmx";
 
+	/**
+	 * Specifies whether tail-appended method-entry probes should be inserted
+	 * into eligible methods. Default is <code>false</code>.
+	 */
+	public static final String ENTRYPROBES = "entryprobes";
+
 	private static final Collection<String> VALID_OPTIONS = Arrays.asList(
 			DESTFILE, APPEND, INCLUDES, EXCLUDES, EXCLCLASSLOADER,
 			INCLBOOTSTRAPCLASSES, INCLNOLOCATIONCLASSES, SESSIONID, DUMPONEXIT,
-			OUTPUT, ADDRESS, PORT, CLASSDUMPDIR, JMX);
+			OUTPUT, ADDRESS, PORT, CLASSDUMPDIR, JMX, ENTRYPROBES);
 
 	private final Map<String, String> options;
 
@@ -556,6 +562,25 @@ public final class AgentOptions {
 	 */
 	public void setJmx(final boolean jmx) {
 		setOption(JMX, jmx);
+	}
+
+	/**
+	 * Returns whether tail-appended method-entry probes are enabled.
+	 *
+	 * @return <code>true</code> if method-entry probes are enabled
+	 */
+	public boolean getEntryProbes() {
+		return getOption(ENTRYPROBES, false);
+	}
+
+	/**
+	 * Sets whether tail-appended method-entry probes should be inserted.
+	 *
+	 * @param entryProbes
+	 *            <code>true</code> if method-entry probes should be enabled
+	 */
+	public void setEntryProbes(final boolean entryProbes) {
+		setOption(ENTRYPROBES, entryProbes);
 	}
 
 	private void setOption(final String key, final int value) {

@@ -73,12 +73,18 @@ public class FramesTest {
 	}
 
 	private void testFrames(Class<?> target) throws IOException {
-		testFrames(TargetLoader.getClassDataAsBytes(target));
+		testFrames(TargetLoader.getClassDataAsBytes(target), false);
 	}
 
-	private void testFrames(byte[] source) throws IOException {
+	private void testFramesWithEntryProbes(Class<?> target) throws IOException {
+		testFrames(TargetLoader.getClassDataAsBytes(target), true);
+	}
+
+	private void testFrames(byte[] source, boolean entryProbes)
+			throws IOException {
 		IRuntime runtime = new SystemPropertiesRuntime();
 		Instrumenter instrumenter = new Instrumenter(runtime);
+		instrumenter.setEntryProbes(entryProbes);
 		source = calculateFrames(source);
 		byte[] actual = instrumenter.instrument(source, "TestTarget");
 		byte[] expected = calculateFrames(actual);
@@ -166,6 +172,23 @@ public class FramesTest {
 	@Test
 	public void structured_locking() throws IOException {
 		testFrames(StructuredLockingTarget.class);
+	}
+
+	@Test
+	public void entry_probes_preserve_computed_frames() throws IOException {
+		testFramesWithEntryProbes(BooleanExpressionsTarget.class);
+		testFramesWithEntryProbes(ClassInitializerTarget.class);
+		testFramesWithEntryProbes(ConstructorsTarget.class);
+		testFramesWithEntryProbes(ControlStructuresTarget.class);
+		testFramesWithEntryProbes(
+				ControlStructureBeforeSuperConstructorTarget.class);
+		testFramesWithEntryProbes(ExceptionsTarget.class);
+		testFramesWithEntryProbes(ExplicitInitialFrameTarget.class);
+		testFramesWithEntryProbes(
+				FieldInitializationInTwoConstructorsTarget.class);
+		testFramesWithEntryProbes(ImplicitFieldInitializationTarget.class);
+		testFramesWithEntryProbes(InterfaceClassInitializerTarget.class);
+		testFramesWithEntryProbes(StructuredLockingTarget.class);
 	}
 
 }

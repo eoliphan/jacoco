@@ -52,6 +52,18 @@ public abstract class MethodProbesVisitor extends MethodVisitor {
 	}
 
 	/**
+	 * Visits a tail-appended method-entry probe that should be inserted after
+	 * the probe array is obtained and before the first original label or
+	 * instruction of the method.
+	 *
+	 * @param probeId
+	 *            id of the method-entry probe to insert
+	 */
+	@SuppressWarnings("unused")
+	public void visitEntryProbe(final int probeId) {
+	}
+
+	/**
 	 * Visits a jump instruction. A probe with the given id should be inserted
 	 * in a way that it is executed only when the jump to the given label is
 	 * executed.

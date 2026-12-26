@@ -12,6 +12,7 @@
  *******************************************************************************/
 package org.jacoco.agent.rt.internal;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -275,6 +276,30 @@ public class CoverageTransformerTest {
 				protectionDomain, getClassData(target)));
 	}
 
+	@Test
+	public void testTransformWithEntryProbesOption() throws Exception {
+		final Class<?> target = JaCoCo.class;
+		final byte[] classData = getClassData(target);
+		final String vmName = target.getName().replace('.', '/');
+
+		CoverageTransformer defaultTransformer = createTransformer();
+		final byte[] defaultResult = defaultTransformer.transform(classLoader,
+				vmName, null, protectionDomain, classData);
+		final int standardProbeCount = runtime.lastProbeCount;
+
+		options.setEntryProbes(false);
+		final byte[] explicitFalseResult = createTransformer().transform(
+				classLoader, vmName, null, protectionDomain, classData);
+		assertArrayEquals(defaultResult, explicitFalseResult);
+		assertEquals(standardProbeCount, runtime.lastProbeCount);
+
+		options.setEntryProbes(true);
+		final byte[] enabledResult = createTransformer().transform(classLoader,
+				vmName, null, protectionDomain, classData);
+		assertNotNull(enabledResult);
+		assertTrue(runtime.lastProbeCount > standardProbeCount);
+	}
+
 	private CoverageTransformer createTransformer() {
 		return new CoverageTransformer(runtime, options, recorder);
 	}
@@ -290,11 +315,14 @@ public class CoverageTransformerTest {
 
 	private static class StubRuntime extends AbstractRuntime {
 
+		int lastProbeCount;
+
 		public StubRuntime() {
 		}
 
 		public int generateDataAccessor(long classid, String classname,
 				int probecount, MethodVisitor mv) {
+			this.lastProbeCount = probecount;
 			return 0;
 		}
 

@@ -15,12 +15,18 @@ package org.jacoco.core.internal.flow;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 import org.junit.Test;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.MethodNode;
 
 /**
  * Unit tests for {@link ClassProbesAdapter}.
@@ -145,6 +151,140 @@ public class ClassProbesAdapterTest {
 		writeMethodWithBranch(adapter);
 		adapter.visitEnd();
 		assertFalse(mv.frame);
+	}
+
+	@Test
+	public void testEntryProbeCountingAndTailAssignmentSkipsAbstractAndNative() {
+		final MockClassVisitor countVisitor = new MockClassVisitor();
+		final ClassProbesAdapter countAdapter = new ClassProbesAdapter(
+				countVisitor, false, EntryProbePolicy.CLASSES);
+		emitMixedClass(countAdapter, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT);
+
+		assertEquals(4, countAdapter.getStandardProbeCount());
+		assertEquals(2, countAdapter.getEntryProbeCount());
+		assertEquals(6, countVisitor.count);
+
+		final List<String> events = new ArrayList<String>();
+		final MockClassVisitor emitVisitor = new MockClassVisitor() {
+			@Override
+			public MethodProbesVisitor visitMethod(int access,
+					final String name, String desc, String signature,
+					String[] exceptions) {
+				return new MethodProbesVisitor() {
+					@Override
+					public void accept(MethodNode methodNode,
+							MethodVisitor methodVisitor) {
+						// Mirror MethodAnalyzer.accept(), which always calls
+						// visitCode() even for abstract and native methods.
+						methodVisitor.visitCode();
+						methodNode.instructions.accept(methodVisitor);
+						methodVisitor.visitEnd();
+					}
+
+					@Override
+					public void visitEntryProbe(int probeId) {
+						events.add(name + ":entry:" + probeId);
+					}
+
+					@Override
+					public void visitProbe(int probeId) {
+						events.add(name + ":std:" + probeId);
+					}
+
+					@Override
+					public void visitInsnWithProbe(int opcode, int probeId) {
+						events.add(name + ":std:" + probeId);
+					}
+
+					@Override
+					public void visitJumpInsnWithProbe(int opcode, Label label,
+							int probeId, IFrame frame) {
+						events.add(name + ":std:" + probeId);
+					}
+				};
+			}
+		};
+		final ClassProbesAdapter emitAdapter = new ClassProbesAdapter(
+				emitVisitor, false, EntryProbePolicy.CLASSES,
+				countAdapter.getStandardProbeCount());
+		emitMixedClass(emitAdapter, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT);
+
+		assertEquals(6, emitVisitor.count);
+		assertEquals(Arrays.asList("m1:entry:4", "m1:std:0", "m2:entry:5",
+				"m2:std:1", "m2:std:2", "m2:std:3"), events);
+	}
+
+	@Test
+	public void testEntryProbeClassesPolicyLeavesInterfacesUnchanged() {
+		final List<Integer> entryIds = new ArrayList<Integer>();
+		final MockClassVisitor cv = new MockClassVisitor() {
+			@Override
+			public MethodProbesVisitor visitMethod(int access, String name,
+					String desc, String signature, String[] exceptions) {
+				return new MethodProbesVisitor() {
+					@Override
+					public void visitEntryProbe(int probeId) {
+						entryIds.add(Integer.valueOf(probeId));
+					}
+				};
+			}
+		};
+		final ClassProbesAdapter adapter = new ClassProbesAdapter(cv, false,
+				EntryProbePolicy.CLASSES, 4);
+		emitMixedClass(adapter, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
+				| Opcodes.ACC_ABSTRACT);
+
+		assertEquals(4, adapter.getStandardProbeCount());
+		assertEquals(0, adapter.getEntryProbeCount());
+		assertEquals(4, cv.count);
+		assertTrue(entryIds.isEmpty());
+	}
+
+	@Test
+	public void testEntryProbeStartMismatchThrowsIllegalStateException() {
+		final MockClassVisitor cv = new MockClassVisitor();
+		final ClassProbesAdapter adapter = new ClassProbesAdapter(cv, false,
+				EntryProbePolicy.CLASSES, 99);
+		adapter.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "Foo", null,
+				"java/lang/Object", null);
+		writeMethod(adapter);
+		try {
+			adapter.visitEnd();
+			fail("IllegalStateException expected");
+		} catch (final IllegalStateException e) {
+			assertTrue(e.getMessage().contains("Foo"));
+		}
+	}
+
+	private void emitMixedClass(final ClassVisitor cv, final int classAccess) {
+		cv.visit(Opcodes.V1_8, classAccess, "Mixed", null, "java/lang/Object",
+				null);
+		// m1: 1 standard probe
+		MethodVisitor mv1 = cv.visitMethod(Opcodes.ACC_PUBLIC, "m1", "()V",
+				null, null);
+		mv1.visitCode();
+		mv1.visitInsn(Opcodes.RETURN);
+		mv1.visitMaxs(0, 1);
+		mv1.visitEnd();
+		// abstract method between concrete methods
+		cv.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "abs", "()V",
+				null, null).visitEnd();
+		// native method between concrete methods
+		cv.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "nat", "()V",
+				null, null).visitEnd();
+		// m2: 3 standard probes
+		MethodVisitor mv2 = cv.visitMethod(Opcodes.ACC_PUBLIC, "m2", "()V",
+				null, null);
+		mv2.visitCode();
+		mv2.visitInsn(Opcodes.ICONST_0);
+		Label l = new Label();
+		mv2.visitJumpInsn(Opcodes.IFEQ, l);
+		mv2.visitInsn(Opcodes.NOP);
+		mv2.visitLabel(l);
+		mv2.visitInsn(Opcodes.RETURN);
+		mv2.visitMaxs(1, 1);
+		mv2.visitEnd();
+		cv.visitEnd();
 	}
 
 	private void writeMethod(final ClassVisitor cv) {

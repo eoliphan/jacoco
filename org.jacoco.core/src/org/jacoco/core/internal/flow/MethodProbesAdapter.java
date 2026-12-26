@@ -27,9 +27,17 @@ import org.objectweb.asm.commons.AnalyzerAdapter;
  */
 public final class MethodProbesAdapter extends MethodVisitor {
 
+	/**
+	 * Sentinel probe id indicating that no method-entry probe should be
+	 * emitted.
+	 */
+	public static final int NO_ENTRY_PROBE = -1;
+
 	private final MethodProbesVisitor probesVisitor;
 
 	private final IProbeIdGenerator idGenerator;
+
+	private final int entryProbeId;
 
 	private AnalyzerAdapter analyzer;
 
@@ -45,9 +53,26 @@ public final class MethodProbesAdapter extends MethodVisitor {
 	 */
 	public MethodProbesAdapter(final MethodProbesVisitor probesVisitor,
 			final IProbeIdGenerator idGenerator) {
+		this(probesVisitor, idGenerator, NO_ENTRY_PROBE);
+	}
+
+	/**
+	 * Create a new adapter instance with an optional tail-appended method-entry
+	 * probe id.
+	 *
+	 * @param probesVisitor
+	 *            visitor to delegate to
+	 * @param idGenerator
+	 *            generator for unique standard probe ids
+	 * @param entryProbeId
+	 *            method-entry probe id or {@link #NO_ENTRY_PROBE}
+	 */
+	public MethodProbesAdapter(final MethodProbesVisitor probesVisitor,
+			final IProbeIdGenerator idGenerator, final int entryProbeId) {
 		super(InstrSupport.ASM_API_VERSION, probesVisitor);
 		this.probesVisitor = probesVisitor;
 		this.idGenerator = idGenerator;
+		this.entryProbeId = entryProbeId;
 		this.tryCatchProbeLabels = new HashMap<Label, Label>();
 	}
 
@@ -60,6 +85,14 @@ public final class MethodProbesAdapter extends MethodVisitor {
 	 */
 	public void setAnalyzer(final AnalyzerAdapter analyzer) {
 		this.analyzer = analyzer;
+	}
+
+	@Override
+	public void visitCode() {
+		probesVisitor.visitCode();
+		if (entryProbeId != NO_ENTRY_PROBE) {
+			probesVisitor.visitEntryProbe(entryProbeId);
+		}
 	}
 
 	@Override

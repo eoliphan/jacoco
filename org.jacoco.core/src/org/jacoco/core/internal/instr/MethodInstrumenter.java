@@ -49,6 +49,11 @@ class MethodInstrumenter extends MethodProbesVisitor {
 	}
 
 	@Override
+	public void visitEntryProbe(final int probeId) {
+		probeInserter.insertProbe(probeId);
+	}
+
+	@Override
 	public void visitInsnWithProbe(final int opcode, final int probeId) {
 		probeInserter.insertProbe(probeId);
 		mv.visitInsn(opcode);
