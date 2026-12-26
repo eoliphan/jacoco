@@ -117,6 +117,7 @@
                   <artifact>org.jacoco:org.jacoco.core</artifact>
                   <excludes>
                     <exclude>about.html</exclude>
+                    <exclude>META-INF/services/org.jacoco.core.data.ProbeScanner</exclude>
                   </excludes>
                 </filter>
                 <filter>

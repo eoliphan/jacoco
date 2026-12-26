@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -266,6 +267,18 @@ class RuntimeDataCollectHitsAndResetProperties {
 			assertArrayEquals(entry.getValue(),
 					consumerStore.get(entry.getKey().longValue()).getProbes());
 		}
+	}
+
+	@Example
+	void java21_probe_scanner_is_active_in_tia_fork_mode() throws Exception {
+		final Class<?> scannerClass = Class
+				.forName("org.jacoco.core.data.ProbeScanner");
+		final Field instanceField = scannerClass.getDeclaredField("INSTANCE");
+		instanceField.setAccessible(true);
+		final Object instance = instanceField.get(null);
+		assertNotNull(instance);
+		assertEquals("org.jacoco.core.data.ProbeScannerJava21",
+				instance.getClass().getName());
 	}
 
 	@Example

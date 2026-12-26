@@ -18,7 +18,8 @@ package org.jacoco.core.data;
  */
 class ProbeScanner {
 
-	static final ProbeScanner INSTANCE = create();
+	static final ProbeScanner INSTANCE = create(
+			ProbeScanner.class.getName() + "Java21");
 
 	boolean hasHits(final boolean[] probes) {
 		return hasHitsLoop(probes);
@@ -33,13 +34,15 @@ class ProbeScanner {
 		return false;
 	}
 
-	private static ProbeScanner create() {
+	static ProbeScanner create(final String className) {
 		try {
-			return (ProbeScanner) Class
-					.forName(ProbeScanner.class.getName() + "Java21")
+			return (ProbeScanner) Class.forName(className)
 					.getDeclaredConstructor().newInstance();
-		} catch (final Exception e) {
+		} catch (final ClassNotFoundException e) {
 			return new ProbeScanner();
+		} catch (final Exception e) {
+			throw new IllegalStateException(
+					"Failed to initialize probe scanner: " + className, e);
 		}
 	}
 
