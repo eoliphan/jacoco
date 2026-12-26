@@ -119,7 +119,10 @@ jobs:
             -Djacoco.skip=true
           for report in \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
-            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml; do
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeCollectionMutationTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectHitsAndResetProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectionOutcomeProperties.xml; do
             test -s "$report"
             grep -q 'tests="[1-9][0-9]*"' "$report"
             grep -q 'errors="0"' "$report"
@@ -253,9 +256,23 @@ jobs:
           fi
           results_dir="org.jacoco.tia.test/target/jcstress-results"
           index="${results_dir}/index.html"
-          smoke_report="${results_dir}/org.jacoco.tia.jcstress.VolatilePublicationSmokeStress.html"
           test -s "$index"
-          test -s "$smoke_report"
+          expected_cases=(
+            "org.jacoco.tia.jcstress.VolatilePublicationSmokeStress"
+            "org.jacoco.tia.jcstress.SessionIdPublicationStress"
+            "org.jacoco.tia.jcstress.SessionIdCollectVisibilityStress"
+            "org.jacoco.tia.jcstress.ProbeWriteVsCollectNonQuiescentStress"
+            "org.jacoco.tia.jcstress.ProbeWriteVsCollectColdClassStress"
+            "org.jacoco.tia.jcstress.ProbeWriteVsCollectQuiescentStress"
+            "org.jacoco.tia.jcstress.SnapshotStabilityUnderProbeWritesStress"
+          )
+          for test_class in "${expected_cases[@]}"; do
+            test -s "${results_dir}/${test_class}.html"
+            if ! grep -Fq "${test_class}" "$index"; then
+              echo "ERROR: jcstress report does not list ${test_class}." >&2
+              exit 1
+            fi
+          done
           pass_rate="$( (grep -oE 'Overall pass rate:</b> [0-9]+/[0-9]+' "$index" || true) | sed 's|Overall pass rate:</b> ||' | head -n 1 )"
           if [ -z "$pass_rate" ]; then
             echo "ERROR: jcstress report is missing Overall pass rate." >&2
@@ -263,19 +280,18 @@ jobs:
           fi
           passed="${pass_rate%%/*}"
           total="${pass_rate##*/}"
-          if [ "$total" -lt 1 ] || [ "$passed" -ne "$total" ]; then
+          if [ "$total" -lt "${#expected_cases[@]}" ] || [ "$passed" -ne "$total" ]; then
             echo "ERROR: jcstress report shows incomplete pass rate: ${pass_rate}" >&2
-            exit 1
-          fi
-          if ! grep -Fq 'org.jacoco.tia.jcstress.VolatilePublicationSmokeStress' "$index"; then
-            echo "ERROR: jcstress report does not list VolatilePublicationSmokeStress." >&2
             exit 1
           fi
           {
             echo "### jcstress concurrency suite (${{ matrix.arch }})"
             echo "- Mode: \`quick\`"
-            echo "- Smoke case: \`org.jacoco.tia.jcstress.VolatilePublicationSmokeStress\`"
             echo "- Overall pass rate: \`${pass_rate}\`"
+            echo "- Verified cases:"
+            for test_class in "${expected_cases[@]}"; do
+              echo "  - \`${test_class}\`"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload jcstress outcomes
@@ -287,6 +303,7 @@ jobs:
           if-no-files-found: error
 
       - name: Run PIT mutation testing on x86_64
+        id: pitest
         if: matrix.arch == 'x86_64'
         run: |
           set -euo pipefail
@@ -303,34 +320,130 @@ jobs:
           index="org.jacoco.tia.test/target/pit-reports/index.html"
           test -s "$report"
           test -s "$index"
-          mutation_count="$(grep -c '<mutation ' "$report" || true)"
-          if [ "$mutation_count" -lt 1 ]; then
-            echo "ERROR: PIT mutation report contains no mutations." >&2
-            exit 1
-          fi
-          mutated_classes="$( (grep -oE '<mutatedClass>[^<]+</mutatedClass>' "$report" || true) | sed 's|<mutatedClass>||;s|</mutatedClass>||' | sort -u )"
-          if [ -z "$mutated_classes" ]; then
-            echo "ERROR: PIT mutation report lists no mutated classes." >&2
-            exit 1
-          fi
-          unrelated="$(printf '%s\n' "$mutated_classes" | grep -Ev '^org\.jacoco\.tia\.ProbeHits$' || true)"
-          if [ -n "$unrelated" ]; then
-            echo "ERROR: PIT report contains mutations outside bounded target:" >&2
-            printf '%s\n' "$unrelated" >&2
-            exit 1
-          fi
-          {
-            echo "### PIT mutation testing (x86_64)"
-            echo "- Bounded target: \`org.jacoco.tia.ProbeHits\`"
-            echo "- Mutated classes:"
-            while IFS= read -r cls; do
-              echo "  - \`${cls}\`"
-            done <<< "$mutated_classes"
-            echo "- Mutations recorded: ${mutation_count}"
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - "$report" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import defaultdict
+
+          report_path = sys.argv[1]
+          allowed_classes = {
+              "org.jacoco.tia.ProbeHits",
+              "org.jacoco.core.data.ExecutionData",
+              "org.jacoco.core.data.ExecutionDataStore",
+              "org.jacoco.core.data.ProbeScanner",
+              "org.jacoco.core.data.ProbeScannerJava21",
+              "org.jacoco.core.runtime.RuntimeData",
+              "org.jacoco.core.runtime.CollectionOutcome",
+              "org.jacoco.core.runtime.DeliveryOutcome",
+              "org.jacoco.core.runtime.EvidenceCompleteness",
+              "org.jacoco.core.runtime.ExecutionDataSnapshot",
+              "org.jacoco.core.runtime.UncertaintyScope",
+          }
+          required_mutated_classes = allowed_classes - {
+              "org.jacoco.core.runtime.DeliveryOutcome",
+              "org.jacoco.core.runtime.EvidenceCompleteness",
+          }
+          new_tia_classes = {
+              "org.jacoco.tia.ProbeHits",
+              "org.jacoco.core.data.ProbeScanner",
+              "org.jacoco.core.data.ProbeScannerJava21",
+              "org.jacoco.core.runtime.CollectionOutcome",
+              "org.jacoco.core.runtime.DeliveryOutcome",
+              "org.jacoco.core.runtime.EvidenceCompleteness",
+              "org.jacoco.core.runtime.ExecutionDataSnapshot",
+              "org.jacoco.core.runtime.UncertaintyScope",
+          }
+          new_tia_methods = {
+              "org.jacoco.core.data.ExecutionData": {"hasHits", "copyAndResetIfHit"},
+              "org.jacoco.core.data.ExecutionDataStore": {"collectHitsAndReset"},
+              "org.jacoco.core.runtime.RuntimeData": {
+                  "getSessionId",
+                  "collectHitsAndReset",
+                  "captureHitsAndReset",
+                  "getPendingSnapshots",
+                  "getPendingSnapshot",
+                  "acknowledgeDelivery",
+                  "recordKnownLoss",
+                  "recordUncertainDelivery",
+                  "collectStoreHitsAndReset",
+                  "removePendingSnapshot",
+              },
+          }
+
+          root = ET.parse(report_path).getroot()
+          mutations = root.findall("mutation")
+          if not mutations:
+              sys.stderr.write("ERROR: PIT mutation report contains no mutations.\n")
+              sys.exit(1)
+
+          counts = defaultdict(lambda: [0, 0, 0, 0])
+          tia_total = 0
+          tia_detected = 0
+          total = 0
+          detected = 0
+
+          for m in mutations:
+              cls = m.findtext("mutatedClass")
+              method = m.findtext("mutatedMethod")
+              status = m.attrib.get("status", "")
+              is_detected = m.attrib.get("detected") == "true"
+              counts[cls][0] += 1
+              total += 1
+              if is_detected:
+                  counts[cls][1] += 1
+                  detected += 1
+              elif status == "SURVIVED":
+                  counts[cls][2] += 1
+              elif status == "NO_COVERAGE":
+                  counts[cls][3] += 1
+
+              if cls in new_tia_classes or method in new_tia_methods.get(cls, ()):
+                  tia_total += 1
+                  if is_detected:
+                      tia_detected += 1
+
+          mutated_classes = set(counts.keys())
+          unrelated = sorted(mutated_classes - allowed_classes)
+          if unrelated:
+              sys.stderr.write(
+                  "ERROR: PIT report contains mutations outside runtime/data target:\n"
+                  + "\n".join(unrelated)
+                  + "\n"
+              )
+              sys.exit(1)
+
+          missing = sorted(required_mutated_classes - mutated_classes)
+          if missing:
+              sys.stderr.write(
+                  "ERROR: PIT report is missing expected mutated classes:\n"
+                  + "\n".join(missing)
+                  + "\n"
+              )
+              sys.exit(1)
+
+          overall_pct = 100.0 * detected / total
+          tia_pct = 100.0 * tia_detected / tia_total if tia_total else 0.0
+
+          print("### PIT mutation testing (x86_64)")
+          print(f"- Overall mutation score: `{detected}/{total}` (`{overall_pct:.1f}%`, threshold >= 90%)")
+          print(f"- New TIA production logic score: `{tia_detected}/{tia_total}` (`{tia_pct:.1f}%`, threshold >= 90%)")
+          print("- Excluded methods: `RuntimeData.generateArgumentArray`, `RuntimeData.generateAccessCall`, `RuntimeData.equals` (untouched upstream ASM instrumentation emitters and `Object.equals` probe hook covered by `org.jacoco.core.test`)")
+          print("- Mutated classes:")
+          for cls in sorted(counts):
+              c_tot, c_det, c_surv, c_nocov = counts[cls]
+              c_pct = 100.0 * c_det / c_tot
+              print(f"  - `{cls}`: {c_det}/{c_tot} ({c_pct:.1f}%, survived={c_surv}, no_coverage={c_nocov})")
+          print("- Enum classes in scope with 0 generated mutations: `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`")
+
+          if overall_pct < 90.0 or tia_pct < 90.0:
+              sys.stderr.write(
+                  f"ERROR: PIT mutation score below 90% (overall={overall_pct:.1f}%, new_tia={tia_pct:.1f}%).\n"
+              )
+              sys.exit(1)
+          PY
 
       - name: Upload PIT mutation report
-        if: matrix.arch == 'x86_64'
+        if: matrix.arch == 'x86_64' && (success() || failure()) && (steps.pitest.outcome == 'success' || steps.pitest.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: pit-mutation-report-x86_64

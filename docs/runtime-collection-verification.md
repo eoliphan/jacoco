@@ -1,0 +1,120 @@
+# Runtime Collection Stress and Mutation Verification
+
+This document records the jcstress concurrency cases, outcome classifications, and PIT mutation scope for the runtime collection path (`#44`, parent `#9`).
+
+## jcstress Concurrency Suite
+
+All cases live under `org.jacoco.tia.test/src/org/jacoco/tia/jcstress/` and run on both `x86_64` and `arm64` in the `Heavy Verification` workflow job (`.github/workflows/tia-ci.yml`). Outcomes are published as per-architecture workflow artifacts (`jcstress-outcomes-x86_64` and `jcstress-outcomes-arm64`).
+
+Run locally:
+
+```bash
+./mvnw -V -B verify -Ptia-fork,jcstress \
+  -pl org.jacoco.tia.test -am \
+  -Djacoco.skip=true -Dmaven.javadoc.skip=true
+```
+
+### Outcome Explanations and ADR-0011 Alignment
+
+#### `SessionIdPublicationStress`
+
+Tests volatile release-acquire publication between a preceding probe write (`probes[0] = true`) and `RuntimeData.setSessionId("s1")` / `RuntimeData.getSessionId()`.
+
+- `0, 0` (`ACCEPTABLE`): Reader observed initial `"<none>"` before either write became visible.
+- `0, 1` (`ACCEPTABLE`): Reader observed initial `"<none>"` after the probe write became visible and before `setSessionId("s1")` became visible.
+- `1, 1` (`ACCEPTABLE`): Reader observed `"s1"` and observed the preceding probe write via the volatile happens-before edge on `RuntimeData.sessionId`.
+- `1, 0` (`FORBIDDEN`): Volatile `RuntimeData.sessionId` prevents observing `"s1"` without the preceding probe write.
+
+#### `SessionIdCollectVisibilityStress`
+
+Tests `probes[17] = true; data.setSessionId("s1")` racing with `RuntimeData.captureHitsAndReset(false)`.
+
+- `0, 0` (`ACCEPTABLE`): Collector read `"<none>"` before the probe write became visible.
+- `0, 1` (`ACCEPTABLE`): Collector read `"<none>"` after the probe write became visible and before `setSessionId("s1")`.
+- `1, 1` (`ACCEPTABLE`): Collector read `"s1"` via the volatile `sessionId` load before scanning probes and captured the preceding probe hit.
+- `1, 0` (`FORBIDDEN`): `captureHitsAndReset` reads volatile `sessionId` before `collectStoreHitsAndReset()`; observing `"s1"` without the prior probe hit violates happens-before.
+
+#### `ProbeWriteVsCollectNonQuiescentStress`
+
+Tests an already-hot class (`probes[0] = true`) with a concurrent probe write (`probes[17] = true`) racing against non-quiescent `RuntimeData.collectHitsAndReset(..., false)`. Result tuple is `(snap0, snap17, live17, metadataAndResetOk)`.
+
+- `1, 1, 0, 1` (`ACCEPTABLE`): The racing write became visible before `probes.clone()`; both hits were captured, live probes were reset, and `EvidenceCompleteness.UNKNOWN` was reported for `UncertaintyScope.JVM`.
+- `1, 0, 1, 1` (`ACCEPTABLE`): The racing write landed after `Arrays.fill(probes, false)`; `probes[0]` was preserved, `UNKNOWN` was reported, and the late write remained live for the next collection.
+- `1, 0, 0, 1` (`ACCEPTABLE_INTERESTING`): Demonstrates the exact [ADR-0011](adr/0011-quiescent-collection.md) read-then-reset race window. The writer updated its cached array between `probes.clone()` and `Arrays.fill(probes, false)` while the collector held the store lock. Pre-existing `probes[0]` remained preserved, and the outcome reported `UNKNOWN` completeness for `UncertaintyScope.JVM` as ADR-0011 requires.
+- `1, 1, 1, 1` (`FORBIDDEN`): Coherence forbids `probes.clone()` observing the single write while `Arrays.fill(probes, false)` leaves it set.
+- `0, .*, .*, .*` (`FORBIDDEN`): Pre-existing hits must never be lost during collection.
+- `1, .*, .*, 0` (`FORBIDDEN`): Non-quiescent collection must clear `probes[0]` and report `UNKNOWN` for `UncertaintyScope.JVM`.
+
+#### `ProbeWriteVsCollectColdClassStress`
+
+Tests an initially cold class (`probes` all `false`) with a single racing write (`probes[20] = true`) against `RuntimeData.captureHitsAndReset(false)`. Result tuple is `(capturedInSnapshot, liveProbeStillSet)`.
+
+- `1, 0` (`ACCEPTABLE`): The write became visible before `hasHits()` and `probes.clone()`; the hit was captured and cleared.
+- `0, 1` (`ACCEPTABLE`): `hasHits()` observed an unhit array and skipped `Arrays.fill`, preserving the racing write in the live array for the next collection.
+- `0, 0` (`FORBIDDEN`): Skipping reset on unhit classes prevents clearing an array without capturing a single racing write.
+- `1, 1` (`FORBIDDEN`): Coherence forbids capturing the single write in `probes.clone()` while `Arrays.fill` leaves it set.
+
+#### `ProbeWriteVsCollectQuiescentStress`
+
+Tests the positive [ADR-0011](adr/0011-quiescent-collection.md) quiescent boundary: the writer sets `probes[0] = true` and `probes[17] = true`, publishes `quiescentBoundary = true`, and stops writing. The collector runs `collectHitsAndReset(..., true, UncertaintyScope.INVOCATION)` only after observing `quiescentBoundary`. Result tuple is `(ranAtBoundary, capturedAll, liveClean, complete)`.
+
+- `0, 0, 0, 0` (`ACCEPTABLE`): Collector checked before the writer reached the quiescent boundary and deferred collection.
+- `1, 1, 1, 1` (`ACCEPTABLE`): At the quiescent boundary, collector captured every hit losslessly, reset the live array, and reported `COMPLETE` with `null` affected scope.
+- `1, 0, .*, .*` (`FORBIDDEN`): ADR-0011 forbids losing any hit once writers have stopped with visible writes before collection.
+- `1, 1, 0, .*` (`FORBIDDEN`): Quiescent collection must leave the live array clean when writers stay stopped through reset.
+- `1, 1, 1, 0` (`FORBIDDEN`): Delivered quiescent collection from a clean interval must report `COMPLETE` with `null` affected scope.
+
+#### `SnapshotStabilityUnderProbeWritesStress`
+
+Tests [ADR-0013](adr/0013-snapshot-delivery.md) detached snapshot stability while a second thread mutates the live probe array and calls `RuntimeData.reset()`. Result tuple is `(intactDuringRead, mutatorRan, intactAtArbiter)`.
+
+- `1, 0, 1` (`ACCEPTABLE`): Collector inspected the detached snapshot before the mutator observed publication; the snapshot remained intact.
+- `1, 1, 1` (`ACCEPTABLE`): Mutator overwrote live probes and reset `RuntimeData` concurrently with inspection; the detached snapshot remained immutable.
+- `0, .*, .*` (`FORBIDDEN`): Live probe writes or `reset()` must not affect a detached snapshot during concurrent reads.
+- `1, .*, 0` (`FORBIDDEN`): Live probe writes or `reset()` must not alter a detached snapshot after capture.
+
+#### `VolatilePublicationSmokeStress`
+
+Harness smoke test from `#23` verifying baseline volatile release-acquire publication.
+
+## PIT Mutation Testing
+
+PIT runs via `org.jacoco.tia.test/pom.xml` (`-Ptia-fork,pitest`) with `../org.jacoco.core/src-java21` included in `<additionalSources>` so `ProbeScannerJava21` is mutated and linked in HTML reports. The default mutation threshold is enforced at `90%`.
+
+Run locally:
+
+```bash
+./mvnw -V -B verify -Ptia-fork,pitest \
+  -pl org.jacoco.tia.test -am \
+  -Djacoco.skip=true -Dmaven.javadoc.skip=true
+```
+
+### Mutation Scope and Counts
+
+| Class | Category | Mutations | Killed | Score | Survived | No Coverage |
+|---|---|---:|---:|---:|---:|---:|
+| `org.jacoco.core.data.ExecutionData` | Touched data class | 18 | 18 | 100.0% | 0 | 0 |
+| `org.jacoco.core.data.ExecutionDataStore` | Touched data class | 19 | 19 | 100.0% | 0 | 0 |
+| `org.jacoco.core.data.ProbeScanner` | New TIA data logic | 7 | 7 | 100.0% | 0 | 0 |
+| `org.jacoco.core.data.ProbeScannerJava21` | New TIA data logic | 18 | 15 | 83.3% | 3 | 0 |
+| `org.jacoco.core.runtime.CollectionOutcome` | New TIA runtime logic | 23 | 23 | 100.0% | 0 | 0 |
+| `org.jacoco.core.runtime.DeliveryOutcome` | New TIA runtime enum | 0 | 0 | N/A | 0 | 0 |
+| `org.jacoco.core.runtime.EvidenceCompleteness` | New TIA runtime enum | 0 | 0 | N/A | 0 | 0 |
+| `org.jacoco.core.runtime.ExecutionDataSnapshot` | New TIA runtime logic | 17 | 17 | 100.0% | 0 | 0 |
+| `org.jacoco.core.runtime.RuntimeData` | Touched runtime class | 31 | 31 | 100.0% | 0 | 0 |
+| `org.jacoco.core.runtime.UncertaintyScope` | New TIA runtime enum | 3 | 2 | 66.7% | 1 | 0 |
+| `org.jacoco.tia.ProbeHits` | New TIA companion logic | 8 | 8 | 100.0% | 0 | 0 |
+| **Total (all touched runtime/data + TIA)** | | **144** | **140** | **97.2%** | **4** | **0** |
+| **Subtotal (new TIA production logic)** | | **110** | **106** | **96.4%** | **4** | **0** |
+
+### Justified Exclusions
+
+1. **PIT `<excludedMethods>` on `org.jacoco.core.runtime.RuntimeData`**:
+   - `generateArgumentArray`, `generateAccessCall`: Untouched upstream ASM bytecode-emission helpers used during class instrumentation to call `RuntimeData.equals(Object[])`. They are outside the runtime collection path and are tested by `org.jacoco.core.test/RuntimeDataTest` and `org.jacoco.core.test.validation`.
+   - `equals`: Untouched upstream `Object.equals` probe-array lookup bridge on `RuntimeData`. It is outside the runtime collection path and is tested by `org.jacoco.core.test/RuntimeDataTest`.
+2. **PIT `<excludedClasses>` test and harness infrastructure**:
+   - `*Test`, `*Tests`, `*TestCase`, `*Properties`, `org.jacoco.tia.jcstress.*`, `*_jcstress`, `*_jcstress_*`: Test code and generated jcstress harness classes are excluded so PIT mutates production classes only.
+3. **Documented equivalent survivors (4 total, not excluded from PIT)**:
+   - `ProbeScannerJava21#hasHits` line 29 (`ConditionalsBoundaryMutator` `len < 16` -> `len <= 16` and `NegateConditionalsMutator` `len < 16` -> `len >= 16`): Performance dispatch threshold between `hasHitsLoop` and `Arrays.mismatch`; both paths compute the same boolean result for every array length.
+   - `ProbeScannerJava21#hasHits` line 32 (`ConditionalsBoundaryMutator` `len <= 4096` -> `len < 4096`): Single-chunk fast path versus chunked loop; for `len == 4096` the chunked loop executes one identical `Arrays.mismatch` call over `[0, 4096)`.
+   - `UncertaintyScope#widenToAtLeast` line 42 (`ConditionalsBoundaryMutator` `ordinal() < minimum.ordinal()` -> `ordinal() <= minimum.ordinal()`): For enum constants, equal ordinals imply `this == minimum`, so both branches return the same enum value.

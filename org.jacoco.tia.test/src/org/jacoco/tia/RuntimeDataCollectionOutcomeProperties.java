@@ -87,22 +87,28 @@ class RuntimeDataCollectionOutcomeProperties {
 		assertEquals(resolution, outcome.getDeliveryOutcome());
 
 		// deliveryCompletenessSafety invariant from specs/tia_runtime.qnt:
+		final UncertaintyScope expectedNonQuiescentScope = scope
+				.ordinal() < UncertaintyScope.JVM.ordinal()
+						? UncertaintyScope.JVM
+						: scope;
 		if (resolution == DeliveryOutcome.FAILED_KNOWN_LOSS) {
 			assertEquals(EvidenceCompleteness.INCOMPLETE,
 					outcome.getCompleteness());
 			assertFalse(outcome.isDelivered());
-			assertNotNull(outcome.getAffectedScope());
+			assertEquals(quiescent ? scope : expectedNonQuiescentScope,
+					outcome.getAffectedScope());
 		}
 		if (resolution == DeliveryOutcome.FAILED_UNCERTAIN) {
 			assertEquals(EvidenceCompleteness.UNKNOWN,
 					outcome.getCompleteness());
 			assertFalse(outcome.isDelivered());
-			assertNotNull(outcome.getAffectedScope());
+			assertEquals(quiescent ? scope : expectedNonQuiescentScope,
+					outcome.getAffectedScope());
 		}
 		if (!quiescent && resolution == DeliveryOutcome.DELIVERED) {
 			assertEquals(EvidenceCompleteness.UNKNOWN,
 					outcome.getCompleteness());
-			assertNotNull(outcome.getAffectedScope());
+			assertEquals(expectedNonQuiescentScope, outcome.getAffectedScope());
 		}
 		if (!quiescent) {
 			assertFalse(outcome.isComplete());
