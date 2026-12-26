@@ -64,6 +64,13 @@ public enum UnavailableReason {
 	/**
 	 * Requested filter policy is not supported by this cache implementation.
 	 */
-	UNSUPPORTED_FILTER_POLICY
+	UNSUPPORTED_FILTER_POLICY,
+
+	/**
+	 * Static probe mapping is not supported for this class (for example due to
+	 * a chaining filter composition) and safe fallback to stock analysis could
+	 * not be performed.
+	 */
+	STOCK_FALLBACK_UNAVAILABLE
 
 }

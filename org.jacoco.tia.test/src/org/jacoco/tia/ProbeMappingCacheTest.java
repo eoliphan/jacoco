@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -31,15 +32,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.jacoco.core.JaCoCo;
 import org.jacoco.core.analysis.Analyzer;
 import org.jacoco.core.analysis.CoverageBuilder;
 import org.jacoco.core.analysis.IClassCoverage;
 import org.jacoco.core.analysis.IMethodCoverage;
+import org.jacoco.core.analysis.ISourceNode;
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
 import org.jacoco.core.instr.Instrumenter;
+import org.jacoco.core.internal.analysis.filter.Filters;
 import org.jacoco.core.internal.data.CRC64;
 import org.jacoco.core.internal.instr.InstrSupport;
 import org.jacoco.core.internal.instr.ProbeCounter;
@@ -148,10 +152,13 @@ class ProbeMappingCacheTest {
 		assertTrue(zeroResolved.isAvailable());
 		assertEquals(stockHitMethods(classBytes, noHits),
 				zeroResolved.hitMethods());
+		assertEquals(stockHitLines(classBytes, noHits),
+				zeroResolved.hitLines());
 		assertFalse(zeroResolved.entryEvidenceAvailable());
 		assertTrue(zeroResolved.enteredMethods().isEmpty());
 		assertEquals(1L, cache.stats().builds());
 		assertEquals(0L, cache.stats().hits());
+		assertEquals(0L, cache.stats().stockFallbacks());
 
 		// Single probe hit reuses the cached mapping
 		for (int p = 0; p < probeCount; p++) {
@@ -166,9 +173,12 @@ class ProbeMappingCacheTest {
 					ProbeMappingResult.Resolved.class, result);
 			assertEquals(stockHitMethods(classBytes, singleHit),
 					resolved.hitMethods(), "Mismatch for probe " + p);
+			assertEquals(stockHitLines(classBytes, singleHit),
+					resolved.hitLines(), "Line mismatch for probe " + p);
 		}
 		assertEquals(1L, cache.stats().builds());
 		assertEquals(probeCount, cache.stats().hits());
+		assertEquals(0L, cache.stats().stockFallbacks());
 	}
 
 	@Test
@@ -199,9 +209,13 @@ class ProbeMappingCacheTest {
 				ProbeMappingResult.Resolved.class, first);
 		assertEquals(stockHitMethods(classBytes, emptyProbes),
 				firstResolved.hitMethods());
+		assertEquals(stockHitLines(classBytes, emptyProbes),
+				firstResolved.hitLines());
 		assertTrue(firstResolved.hitMethods().isEmpty());
+		assertTrue(firstResolved.hitLines().isEmpty());
 		assertEquals(1L, cache.stats().builds());
 		assertEquals(0L, cache.stats().hits());
+		assertEquals(0L, cache.stats().stockFallbacks());
 
 		final ProbeMappingResult second = cache.resolve(classBytes,
 				FilterPolicy.STANDARD, evidence);
@@ -243,9 +257,13 @@ class ProbeMappingCacheTest {
 				assertEquals(stockHitMethods(classBytes, singleHit),
 						resolved.hitMethods(),
 						fixture.getSimpleName() + " probe " + p);
+				assertEquals(stockHitLines(classBytes, singleHit),
+						resolved.hitLines(),
+						fixture.getSimpleName() + " lines probe " + p);
 			}
 			assertEquals(1L, cache.stats().builds());
 			assertEquals(probeCount - 1L, cache.stats().hits());
+			assertEquals(0L, cache.stats().stockFallbacks());
 		}
 	}
 
@@ -685,11 +703,12 @@ class ProbeMappingCacheTest {
 								EntryProbePolicy.SELECTIVE, fp)));
 		assertTrue(zeroRes.entryEvidenceAvailable());
 		assertTrue(zeroRes.hitMethods().isEmpty());
+		assertTrue(zeroRes.hitLines().isEmpty());
 		assertTrue(zeroRes.enteredMethods().isEmpty());
 
-		// Hit only each tail probe: standard hitMethods must remain empty
-		// (matching stock Analyzer), while enteredMethods identifies the exact
-		// entered method
+		// Hit only each tail probe: standard hitMethods and hitLines must
+		// remain empty (matching stock Analyzer), while enteredMethods
+		// identifies the exact entered method
 		final Set<MethodId> observedEntered = new HashSet<>();
 		for (int tailProbe = stdCount; tailProbe < totalCount; tailProbe++) {
 			final boolean[] tailOnly = new boolean[totalCount];
@@ -704,7 +723,9 @@ class ProbeMappingCacheTest {
 			assertTrue(res.entryEvidenceAvailable());
 			assertEquals(stockHitMethods(classBytes, tailOnly),
 					res.hitMethods());
+			assertEquals(stockHitLines(classBytes, tailOnly), res.hitLines());
 			assertTrue(res.hitMethods().isEmpty());
+			assertTrue(res.hitLines().isEmpty());
 			assertEquals(1, res.enteredMethods().size());
 			observedEntered.addAll(res.enteredMethods());
 		}
@@ -791,7 +812,9 @@ class ProbeMappingCacheTest {
 		assertTrue(res.entryEvidenceAvailable());
 		assertEquals(stockHitMethods(classBytes, initTailHit),
 				res.hitMethods());
+		assertEquals(stockHitLines(classBytes, initTailHit), res.hitLines());
 		assertTrue(res.hitMethods().isEmpty());
+		assertTrue(res.hitLines().isEmpty());
 		assertEquals(Set.of(new MethodId("<init>", "()V")),
 				res.enteredMethods());
 	}
@@ -939,7 +962,9 @@ class ProbeMappingCacheTest {
 											emptyProbes),
 									EntryProbePolicy.NONE, fp)));
 			assertEquals(stockHitMethods(bytes, emptyProbes), res.hitMethods());
+			assertEquals(stockHitLines(bytes, emptyProbes), res.hitLines());
 			assertTrue(res.hitMethods().isEmpty());
+			assertTrue(res.hitLines().isEmpty());
 			assertFalse(res.entryEvidenceAvailable());
 		}
 	}
@@ -960,7 +985,7 @@ class ProbeMappingCacheTest {
 
 		final int threadCount = 16;
 		final List<ProbeEvidence> evidences = new ArrayList<>(threadCount);
-		final List<Set<MethodId>> expectedResults = new ArrayList<>(
+		final List<StockCoverage> expectedResults = new ArrayList<>(
 				threadCount);
 		for (int i = 0; i < threadCount; i++) {
 			final boolean[] probes = new boolean[probeCount];
@@ -969,7 +994,7 @@ class ProbeMappingCacheTest {
 			evidences.add(ProbeEvidence.from(
 					new ExecutionData(classId, className, probes),
 					EntryProbePolicy.NONE, fp));
-			expectedResults.add(stockHitMethods(classBytes, probes));
+			expectedResults.add(stockCoverage(classBytes, probes));
 		}
 
 		final ExecutorService pool = Executors.newFixedThreadPool(threadCount);
@@ -989,8 +1014,12 @@ class ProbeMappingCacheTest {
 									evidences.get(workerIndex));
 							final ProbeMappingResult.Resolved resolved = assertInstanceOf(
 									ProbeMappingResult.Resolved.class, res);
-							assertEquals(expectedResults.get(workerIndex),
+							assertEquals(
+									expectedResults.get(workerIndex).methods(),
 									resolved.hitMethods());
+							assertEquals(
+									expectedResults.get(workerIndex).lines(),
+									resolved.hitLines());
 							assertEquals(fp,
 									resolved.identity().layoutFingerprint());
 						}
@@ -1002,6 +1031,7 @@ class ProbeMappingCacheTest {
 				}
 				assertEquals(1L, cache.stats().builds());
 				assertEquals(threadCount * 4L - 1L, cache.stats().hits());
+				assertEquals(0L, cache.stats().stockFallbacks());
 			}
 		} finally {
 			pool.shutdownNow();
@@ -1187,7 +1217,1106 @@ class ProbeMappingCacheTest {
 		}
 	}
 
-	static Set<MethodId> stockHitMethods(final byte[] classBytes,
+	@Test
+	void standard_line_hits_match_stock_for_merged_finally_branches_exhaustively()
+			throws IOException {
+		final byte[] classBytes = classBytesOf(TryFinallyLineFixture.class);
+		final long classId = CRC64.classId(classBytes);
+		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+		final String className = reader.getClassName();
+		final int probeCount = ProbeCounter
+				.count(reader,
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		assertTrue(probeCount > 0 && probeCount <= 10,
+				"Unexpected probe count: " + probeCount);
+
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.NONE);
+		final ProbeMappingCache cache = new ProbeMappingCache();
+
+		final int combinations = 1 << probeCount;
+		for (int mask = 0; mask < combinations; mask++) {
+			final boolean[] probes = probesFromMask(probeCount, mask);
+			final ProbeMappingResult.Resolved resolved = assertInstanceOf(
+					ProbeMappingResult.Resolved.class,
+					cache.resolve(classBytes, FilterPolicy.STANDARD,
+							ProbeEvidence.from(
+									new ExecutionData(classId, className,
+											probes),
+									EntryProbePolicy.NONE, fp)));
+			final StockCoverage expected = stockCoverage(classBytes, probes);
+			assertEquals(expected.methods(), resolved.hitMethods(),
+					"Methods mismatch for mask " + mask);
+			assertEquals(expected.lines(), resolved.hitLines(),
+					"Lines mismatch for mask " + mask);
+		}
+		assertEquals(1L, cache.stats().builds());
+		assertEquals(combinations - 1L, cache.stats().hits());
+		assertEquals(0L, cache.stats().stockFallbacks());
+	}
+
+	static final class TryFinallyLineFixture {
+		private TryFinallyLineFixture() {
+			// Filtered out by PrivateEmptyNoArgConstructorFilter
+		}
+
+		static int run(final boolean flag) {
+			int x = 0;
+			try {
+				if (flag) {
+					return 1;
+				}
+				x = 2;
+			} finally {
+				x += 10;
+			}
+			return x;
+		}
+	}
+
+	@Test
+	void standard_line_hits_match_stock_for_non_chaining_replaced_branches()
+			throws IOException {
+		final List<byte[]> fixtures = List.of(
+				generateEcjStringSwitchClass(
+						"org/jacoco/tia/test/EcjStringSwitchFixture"),
+				generateKotlinSafeCallChainClass(
+						"org/jacoco/tia/test/KotlinSafeCallFixture"),
+				classBytesOf(ExhaustiveEnumSwitchFixture.class));
+
+		for (final byte[] classBytes : fixtures) {
+			final long classId = CRC64.classId(classBytes);
+			final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+			final String className = reader.getClassName();
+			final int probeCount = ProbeCounter
+					.count(reader,
+							org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+					.getCount();
+			assertTrue(probeCount > 0 && probeCount <= 10,
+					className + " probeCount=" + probeCount);
+
+			final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+					.compute(classBytes, EntryProbePolicy.NONE);
+			final ProbeMappingCache cache = new ProbeMappingCache();
+
+			final int combinations = 1 << probeCount;
+			for (int mask = 0; mask < combinations; mask++) {
+				final boolean[] probes = probesFromMask(probeCount, mask);
+				final ProbeMappingResult.Resolved resolved = assertInstanceOf(
+						ProbeMappingResult.Resolved.class,
+						cache.resolve(classBytes, FilterPolicy.STANDARD,
+								ProbeEvidence.from(
+										new ExecutionData(classId, className,
+												probes),
+										EntryProbePolicy.NONE, fp)));
+				final StockCoverage expected = stockCoverage(classBytes,
+						probes);
+				assertEquals(expected.methods(), resolved.hitMethods(),
+						className + " methods mask " + mask);
+				assertEquals(expected.lines(), resolved.hitLines(),
+						className + " lines mask " + mask);
+			}
+			assertEquals(1L, cache.stats().builds(), className);
+			assertEquals(combinations - 1L, cache.stats().hits(), className);
+			assertEquals(0L, cache.stats().stockFallbacks(), className);
+		}
+	}
+
+	@Test
+	void standard_line_hits_handle_missing_line_numbers_zero_line_and_shared_lines()
+			throws IOException {
+		// 1. Class compiled without debug line numbers (-g:none)
+		final byte[] noLinesBytes = generateClassWithoutLines(
+				"org/jacoco/tia/test/NoLinesFixture");
+		assertExhaustiveStaticEquivalence(noLinesBytes);
+
+		// 2. Class with line number 0 (valid line != UNKNOWN_LINE)
+		final byte[] zeroLineBytes = generateClassWithZeroLine(
+				"org/jacoco/tia/test/ZeroLineFixture");
+		final ProbeMappingCache zeroLineCache = new ProbeMappingCache();
+		final long zeroLineId = CRC64.classId(zeroLineBytes);
+		final ProbeLayoutFingerprint zeroLineFp = ProbeLayoutFingerprint
+				.compute(zeroLineBytes, EntryProbePolicy.NONE);
+		final boolean[] zeroLineHit = new boolean[] { true };
+		final ProbeMappingResult.Resolved zeroLineRes = assertInstanceOf(
+				ProbeMappingResult.Resolved.class,
+				zeroLineCache.resolve(zeroLineBytes, FilterPolicy.STANDARD,
+						ProbeEvidence.from(
+								new ExecutionData(zeroLineId,
+										"org/jacoco/tia/test/ZeroLineFixture",
+										zeroLineHit),
+								EntryProbePolicy.NONE, zeroLineFp)));
+		assertEquals(Set.of(0), zeroLineRes.hitLines());
+		assertEquals(stockHitLines(zeroLineBytes, zeroLineHit),
+				zeroLineRes.hitLines());
+		assertEquals(0L, zeroLineCache.stats().stockFallbacks());
+
+		// 3. Shared line across a filtered method and a kept method
+		final byte[] sharedLineBytes = generateSharedLineFilteredAndKeptClass(
+				"org/jacoco/tia/test/SharedLineFixture");
+		assertExhaustiveStaticEquivalence(sharedLineBytes);
+	}
+
+	@Test
+	void fresh_filters_instance_per_class_prevents_mutable_filter_state_leak()
+			throws IOException {
+		// KotlinInlineFilter caches firstGeneratedLineNumber per filter
+		// instance. Class A has firstGeneratedLineNumber = 50; Class B has
+		// firstGeneratedLineNumber = 100 and real code on line 60.
+		final byte[] kotlinA = generateKotlinCrossClassInlineCaller(
+				"org/jacoco/tia/test/KotlinInlineCallerA", "CallerA.kt", 50,
+				20);
+		final byte[] kotlinB = generateKotlinCrossClassInlineCaller(
+				"org/jacoco/tia/test/KotlinInlineCallerB", "CallerB.kt", 100,
+				60);
+
+		final ProbeMappingCache cache = new ProbeMappingCache();
+
+		// Resolve A first: line 50 is filtered out, line 20 is kept
+		final ProbeMappingResult.Resolved resA = resolveAllTrue(cache, kotlinA);
+		assertEquals(stockHitLines(kotlinA, allTrueProbes(kotlinA)),
+				resA.hitLines());
+		assertEquals(Set.of(20), resA.hitLines());
+
+		// Resolve B on the same cache: line 60 MUST NOT be filtered out by A's
+		// threshold of 50
+		final ProbeMappingResult.Resolved resB = resolveAllTrue(cache, kotlinB);
+		assertEquals(stockHitLines(kotlinB, allTrueProbes(kotlinB)),
+				resB.hitLines());
+		assertEquals(Set.of(60), resB.hitLines());
+		assertEquals(0L, cache.stats().stockFallbacks());
+		assertEquals(2L, cache.stats().builds());
+
+		// KotlinSerializableFilter caches <init> lineNumber on $Companion
+		// classes. Companion A has <init> at line 10 and serializer() at line
+		// 10 (filtered); Companion B has <init> at line 20 and serializer() at
+		// line 10 (NOT filtered because 10 != 20).
+		final byte[] companionA = generateKotlinSerializableCompanion(
+				"org/jacoco/tia/test/SampleA$Companion", 10, 10);
+		final byte[] companionB = generateKotlinSerializableCompanion(
+				"org/jacoco/tia/test/SampleB$Companion", 20, 10);
+
+		final ProbeMappingResult.Resolved compResA = resolveAllTrue(cache,
+				companionA);
+		assertEquals(stockHitMethods(companionA, allTrueProbes(companionA)),
+				compResA.hitMethods());
+		assertEquals(stockHitLines(companionA, allTrueProbes(companionA)),
+				compResA.hitLines());
+		assertFalse(compResA.hitMethods().contains(new MethodId("serializer",
+				"()Lkotlinx/serialization/KSerializer;")));
+
+		final ProbeMappingResult.Resolved compResB = resolveAllTrue(cache,
+				companionB);
+		assertEquals(stockHitMethods(companionB, allTrueProbes(companionB)),
+				compResB.hitMethods());
+		assertEquals(stockHitLines(companionB, allTrueProbes(companionB)),
+				compResB.hitLines());
+		assertTrue(compResB.hitMethods().contains(new MethodId("serializer",
+				"()Lkotlinx/serialization/KSerializer;")));
+		assertTrue(compResB.hitLines().contains(10));
+		assertEquals(0L, cache.stats().stockFallbacks());
+	}
+
+	@Test
+	void chaining_kotlin_when_string_filter_is_detected_and_uses_safe_stock_fallback()
+			throws IOException {
+		// Triggers StringSwitchFilter (replaces ASTORE reading sw.0) +
+		// KotlinWhenStringFilter (replaces sw): violates isNonChainingFilter
+		final byte[] classBytes = generateChainingKotlinWhenStringClass(
+				"org/jacoco/tia/test/ChainingKotlinWhenStringFixture");
+		final long classId = CRC64.classId(classBytes);
+		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+		final String className = reader.getClassName();
+		final int probeCount = ProbeCounter
+				.count(reader,
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		assertTrue(probeCount > 0 && probeCount <= 8);
+
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.NONE);
+		final ProbeMappingCache cache = new ProbeMappingCache();
+
+		final int combinations = 1 << probeCount;
+		for (int mask = 0; mask < combinations; mask++) {
+			final boolean[] probes = probesFromMask(probeCount, mask);
+			final ProbeMappingResult.Resolved resolved = assertInstanceOf(
+					ProbeMappingResult.Resolved.class,
+					cache.resolve(classBytes, FilterPolicy.STANDARD,
+							ProbeEvidence.from(
+									new ExecutionData(classId, className,
+											probes),
+									EntryProbePolicy.NONE, fp)));
+			final StockCoverage expected = stockCoverage(classBytes, probes);
+			assertEquals(expected.methods(), resolved.hitMethods(),
+					"Chaining methods mask " + mask);
+			assertEquals(expected.lines(), resolved.hitLines(),
+					"Chaining lines mask " + mask);
+		}
+		assertEquals(1L, cache.stats().builds());
+		assertEquals(combinations - 1L, cache.stats().hits());
+		// Every lookup must use safe stock fallback, never the static mapping
+		assertEquals(combinations, cache.stats().stockFallbacks());
+
+		// Also verify tail method-entry probes stay separate under stock
+		// fallback
+		final ProbeCounter selectiveCounter = ProbeCounter.count(reader,
+				org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE);
+		final int stdCount = selectiveCounter.getStandardCount();
+		final int totalSelective = selectiveCounter.getCount();
+		assertTrue(totalSelective > stdCount);
+
+		final ProbeLayoutFingerprint fpSelective = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.SELECTIVE);
+		final boolean[] tailOnly = new boolean[totalSelective];
+		tailOnly[stdCount] = true;
+		final ProbeMappingResult.Resolved tailRes = assertInstanceOf(
+				ProbeMappingResult.Resolved.class,
+				cache.resolve(classBytes, FilterPolicy.STANDARD,
+						ProbeEvidence.from(
+								new ExecutionData(classId, className, tailOnly),
+								EntryProbePolicy.SELECTIVE, fpSelective)));
+		assertTrue(tailRes.entryEvidenceAvailable());
+		assertEquals(Set.of(new MethodId("eval", "(Ljava/lang/String;)I")),
+				tailRes.enteredMethods());
+		assertTrue(tailRes.hitMethods().isEmpty());
+		assertTrue(tailRes.hitLines().isEmpty());
+		assertEquals(combinations + 1L, cache.stats().stockFallbacks());
+	}
+
+	@Test
+	void chaining_string_switch_with_exhaustive_or_kotlin_when_filter_uses_stock_fallback()
+			throws IOException {
+		final List<byte[]> chainingFixtures = List.of(
+				generateChainingStringSwitchExhaustiveClass(
+						"org/jacoco/tia/test/ChainingStringSwitchExhaustiveFixture"),
+				generateChainingStringSwitchKotlinWhenClass(
+						"org/jacoco/tia/test/ChainingStringSwitchKotlinWhenFixture"));
+
+		for (final byte[] classBytes : chainingFixtures) {
+			final long classId = CRC64.classId(classBytes);
+			final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+			final String className = reader.getClassName();
+			final int probeCount = ProbeCounter
+					.count(reader,
+							org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+					.getCount();
+			final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+					.compute(classBytes, EntryProbePolicy.NONE);
+			final ProbeMappingCache cache = new ProbeMappingCache();
+
+			// Zero hits and all hits are order-independent in stock analysis
+			final boolean[] noHits = new boolean[probeCount];
+			final boolean[] allHits = new boolean[probeCount];
+			Arrays.fill(allHits, true);
+
+			final ProbeMappingResult.Resolved zeroRes = assertInstanceOf(
+					ProbeMappingResult.Resolved.class,
+					cache.resolve(classBytes, FilterPolicy.STANDARD,
+							ProbeEvidence.from(
+									new ExecutionData(classId, className,
+											noHits),
+									EntryProbePolicy.NONE, fp)));
+			assertEquals(stockHitMethods(classBytes, noHits),
+					zeroRes.hitMethods(), className);
+			assertEquals(stockHitLines(classBytes, noHits), zeroRes.hitLines(),
+					className);
+
+			final ProbeMappingResult.Resolved allRes = assertInstanceOf(
+					ProbeMappingResult.Resolved.class,
+					cache.resolve(classBytes, FilterPolicy.STANDARD,
+							ProbeEvidence.from(
+									new ExecutionData(classId, className,
+											allHits),
+									EntryProbePolicy.NONE, fp)));
+			assertEquals(stockHitMethods(classBytes, allHits),
+					allRes.hitMethods(), className);
+			assertEquals(stockHitLines(classBytes, allHits), allRes.hitLines(),
+					className);
+
+			assertEquals(1L, cache.stats().builds(), className);
+			assertEquals(1L, cache.stats().hits(), className);
+			assertEquals(2L, cache.stats().stockFallbacks(), className);
+		}
+	}
+
+	@Test
+	void same_class_kotlin_smap_inline_uses_safe_stock_fallback_for_self_fragment_lines()
+			throws IOException {
+		final byte[] classBytes = generateKotlinSameClassInlineFixture(
+				"org/jacoco/tia/test/KotlinSameClassInlineFixture");
+		final long classId = CRC64.classId(classBytes);
+		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+		final String className = reader.getClassName();
+		final int probeCount = ProbeCounter
+				.count(reader,
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.NONE);
+		final ProbeMappingCache cache = new ProbeMappingCache();
+
+		final int combinations = 1 << probeCount;
+		for (int mask = 0; mask < combinations; mask++) {
+			final boolean[] probes = probesFromMask(probeCount, mask);
+			final ProbeMappingResult.Resolved resolved = assertInstanceOf(
+					ProbeMappingResult.Resolved.class,
+					cache.resolve(classBytes, FilterPolicy.STANDARD,
+							ProbeEvidence.from(
+									new ExecutionData(classId, className,
+											probes),
+									EntryProbePolicy.NONE, fp)));
+			final StockCoverage expected = stockCoverage(classBytes, probes);
+			assertEquals(expected.methods(), resolved.hitMethods(),
+					"Same-class SMAP methods mask " + mask);
+			assertEquals(expected.lines(), resolved.hitLines(),
+					"Same-class SMAP lines mask " + mask);
+		}
+		assertEquals(1L, cache.stats().builds());
+		assertEquals(combinations, cache.stats().stockFallbacks());
+	}
+
+	@Test
+	void unsupported_operation_returns_explicit_unavailable_when_stock_fallback_is_unsafe()
+			throws IOException {
+		final byte[] chainingBytes = generateChainingKotlinWhenStringClass(
+				"org/jacoco/tia/test/UnsafeFallbackChainingFixture");
+		final long classId = CRC64.classId(chainingBytes);
+		final String className = "org/jacoco/tia/test/UnsafeFallbackChainingFixture";
+		final int probeCount = ProbeCounter
+				.count(InstrSupport.classReaderFor(chainingBytes),
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(chainingBytes, EntryProbePolicy.NONE);
+		final boolean[] noHits = new boolean[probeCount];
+		final ProbeEvidence zeroEvidence = ProbeEvidence.from(
+				new ExecutionData(classId, className, noHits),
+				EntryProbePolicy.NONE, fp);
+
+		// Reference valid zero-hit result
+		final ProbeMappingCache healthyCache = new ProbeMappingCache();
+		final ProbeMappingResult validZeroResult = healthyCache
+				.resolve(chainingBytes, FilterPolicy.STANDARD, zeroEvidence);
+		assertTrue(validZeroResult.isAvailable());
+
+		// 1. Stock fallback throws IOException -> explicit Unavailable
+		final AtomicInteger ioAttempts = new AtomicInteger();
+		final ProbeMappingCache ioFailingCache = new ProbeMappingCache(
+				CacheRuntimeInfo.current(),
+				(key, stdCount, skipped, bytes, hitIds) -> {
+					ioAttempts.incrementAndGet();
+					throw new IOException("simulated stock analyzer failure");
+				});
+		final ProbeMappingResult ioFail = ioFailingCache.resolve(chainingBytes,
+				FilterPolicy.STANDARD, zeroEvidence);
+		assertUnavailableDistinctFromZeroHits(ioFail,
+				UnavailableReason.STOCK_FALLBACK_UNAVAILABLE, validZeroResult);
+		assertEquals(1, ioAttempts.get());
+		assertEquals(0L, ioFailingCache.stats().stockFallbacks());
+
+		// 2. Stock fallback throws RuntimeException -> explicit Unavailable
+		final ProbeMappingCache runtimeFailingCache = new ProbeMappingCache(
+				CacheRuntimeInfo.current(),
+				(key, stdCount, skipped, bytes, hitIds) -> {
+					throw new IllegalStateException("simulated filter failure");
+				});
+		final ProbeMappingResult runtimeFail = runtimeFailingCache
+				.resolve(chainingBytes, FilterPolicy.STANDARD, zeroEvidence);
+		assertUnavailableDistinctFromZeroHits(runtimeFail,
+				UnavailableReason.STOCK_FALLBACK_UNAVAILABLE, validZeroResult);
+
+		// 3. Stock fallback reports incomplete/mismatched coverage (null) ->
+		// explicit Unavailable
+		final ProbeMappingCache mismatchFallbackCache = new ProbeMappingCache(
+				CacheRuntimeInfo.current(),
+				(key, stdCount, skipped, bytes, hitIds) -> null);
+		final ProbeMappingResult mismatchFail = mismatchFallbackCache
+				.resolve(chainingBytes, FilterPolicy.STANDARD, zeroEvidence);
+		assertUnavailableDistinctFromZeroHits(mismatchFail,
+				UnavailableReason.STOCK_FALLBACK_UNAVAILABLE, validZeroResult);
+
+		// 4. Chaining class under non-STANDARD policy -> explicit Unavailable,
+		// stock fallback never invoked
+		final ProbeMappingCache policyCache = new ProbeMappingCache();
+		final ProbeMappingResult tiaSafeRes = policyCache.resolve(chainingBytes,
+				FilterPolicy.TIA_SAFE, zeroEvidence);
+		assertUnavailableDistinctFromZeroHits(tiaSafeRes,
+				UnavailableReason.UNSUPPORTED_FILTER_POLICY, validZeroResult);
+		assertEquals(0L, policyCache.stats().stockFallbacks());
+
+		// 5. Class with malformed Kotlin SMAP fails safely as Unavailable
+		final byte[] badSmapBytes = generateMalformedSmapKotlinClass(
+				"org/jacoco/tia/test/MalformedSmapFixture");
+		final ProbeLayoutFingerprint badSmapFp = ProbeLayoutFingerprint
+				.compute(badSmapBytes, EntryProbePolicy.NONE);
+		final ProbeMappingResult badSmapRes = healthyCache.resolve(badSmapBytes,
+				FilterPolicy.STANDARD,
+				ProbeEvidence.from(
+						new ExecutionData(CRC64.classId(badSmapBytes),
+								"org/jacoco/tia/test/MalformedSmapFixture",
+								new boolean[1]),
+						EntryProbePolicy.NONE, badSmapFp));
+		assertUnavailableDistinctFromZeroHits(badSmapRes,
+				UnavailableReason.INVALID_CLASS_BYTES, validZeroResult);
+
+		// 6. Legacy JSR/RET subroutine bytecode is sanitized identically to
+		// stock Analyzer via JSRInlinerAdapter
+		final byte[] jsrBytes = generateJsrSubroutineClass(
+				"org/jacoco/tia/test/JsrSubroutineFixture");
+		assertExhaustiveStaticEquivalence(jsrBytes);
+
+		// 7. Resolved rejects UNKNOWN_LINE (-1) in hitLines
+		final ProbeMappingKey key = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, validZeroResult).identity();
+		assertThrows(IllegalArgumentException.class,
+				() -> new ProbeMappingResult.Resolved(key, Set.of(),
+						Set.of(ISourceNode.UNKNOWN_LINE), Set.of(), false));
+	}
+
+	@Test
+	void concurrent_lookups_on_chaining_class_use_stock_fallback_consistently()
+			throws Exception {
+		final byte[] classBytes = generateChainingKotlinWhenStringClass(
+				"org/jacoco/tia/test/ConcurrentChainingFixture");
+		final long classId = CRC64.classId(classBytes);
+		final String className = "org/jacoco/tia/test/ConcurrentChainingFixture";
+		final int probeCount = ProbeCounter
+				.count(InstrSupport.classReaderFor(classBytes),
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.NONE);
+
+		final int threadCount = 12;
+		final List<ProbeEvidence> evidences = new ArrayList<>(threadCount);
+		final List<StockCoverage> expected = new ArrayList<>(threadCount);
+		for (int i = 0; i < threadCount; i++) {
+			final boolean[] probes = probesFromMask(probeCount,
+					i % (1 << probeCount));
+			evidences.add(ProbeEvidence.from(
+					new ExecutionData(classId, className, probes),
+					EntryProbePolicy.NONE, fp));
+			expected.add(stockCoverage(classBytes, probes));
+		}
+
+		final ProbeMappingCache cache = new ProbeMappingCache();
+		final CyclicBarrier barrier = new CyclicBarrier(threadCount);
+		final ExecutorService pool = Executors.newFixedThreadPool(threadCount);
+		try {
+			final List<Future<Void>> futures = new ArrayList<>(threadCount);
+			for (int t = 0; t < threadCount; t++) {
+				final int worker = t;
+				futures.add(pool.submit((Callable<Void>) () -> {
+					barrier.await(10, TimeUnit.SECONDS);
+					for (int rep = 0; rep < 5; rep++) {
+						final ProbeMappingResult.Resolved res = assertInstanceOf(
+								ProbeMappingResult.Resolved.class,
+								cache.resolve(classBytes, FilterPolicy.STANDARD,
+										evidences.get(worker)));
+						assertEquals(expected.get(worker).methods(),
+								res.hitMethods());
+						assertEquals(expected.get(worker).lines(),
+								res.hitLines());
+					}
+					return null;
+				}));
+			}
+			for (final Future<Void> f : futures) {
+				f.get(15, TimeUnit.SECONDS);
+			}
+			assertEquals(1L, cache.stats().builds());
+			assertEquals(threadCount * 5L, cache.stats().stockFallbacks());
+		} finally {
+			pool.shutdownNow();
+			assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+		}
+	}
+
+	private static void assertExhaustiveStaticEquivalence(
+			final byte[] classBytes) throws IOException {
+		final long classId = CRC64.classId(classBytes);
+		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+		final String className = reader.getClassName();
+		final int probeCount = ProbeCounter
+				.count(reader,
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.NONE);
+		final ProbeMappingCache cache = new ProbeMappingCache();
+
+		final int combinations = 1 << probeCount;
+		for (int mask = 0; mask < combinations; mask++) {
+			final boolean[] probes = probesFromMask(probeCount, mask);
+			final ProbeMappingResult.Resolved resolved = assertInstanceOf(
+					ProbeMappingResult.Resolved.class,
+					cache.resolve(classBytes, FilterPolicy.STANDARD,
+							ProbeEvidence.from(
+									new ExecutionData(classId, className,
+											probes),
+									EntryProbePolicy.NONE, fp)));
+			final StockCoverage expected = stockCoverage(classBytes, probes);
+			assertEquals(expected.methods(), resolved.hitMethods(),
+					className + " methods mask " + mask);
+			assertEquals(expected.lines(), resolved.hitLines(),
+					className + " lines mask " + mask);
+		}
+		assertEquals(1L, cache.stats().builds(), className);
+		assertEquals(0L, cache.stats().stockFallbacks(), className);
+	}
+
+	private static ProbeMappingResult.Resolved resolveAllTrue(
+			final ProbeMappingCache cache, final byte[] classBytes) {
+		final long classId = CRC64.classId(classBytes);
+		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
+		final String className = reader.getClassName();
+		final boolean[] probes = allTrueProbes(classBytes);
+		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.NONE);
+		return assertInstanceOf(ProbeMappingResult.Resolved.class,
+				cache.resolve(classBytes, FilterPolicy.STANDARD,
+						ProbeEvidence.from(
+								new ExecutionData(classId, className, probes),
+								EntryProbePolicy.NONE, fp)));
+	}
+
+	private static boolean[] allTrueProbes(final byte[] classBytes) {
+		final int probeCount = ProbeCounter
+				.count(InstrSupport.classReaderFor(classBytes),
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		final boolean[] probes = new boolean[probeCount];
+		Arrays.fill(probes, true);
+		return probes;
+	}
+
+	private static boolean[] probesFromMask(final int probeCount,
+			final int mask) {
+		final boolean[] probes = new boolean[probeCount];
+		for (int p = 0; p < probeCount; p++) {
+			probes[p] = ((mask >>> p) & 1) != 0;
+		}
+		return probes;
+	}
+
+	static byte[] generateEcjStringSwitchClass(final String internalName) {
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "eval",
+				"(Ljava/lang/String;)I", null, null);
+		mv.visitCode();
+		final Label lStart = new Label();
+		final Label lCaseA = new Label();
+		final Label lBodyA = new Label();
+		final Label lDefault = new Label();
+
+		mv.visitLabel(lStart);
+		mv.visitLineNumber(10, lStart);
+		mv.visitVarInsn(Opcodes.ALOAD, 0);
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitVarInsn(Opcodes.ASTORE, 1);
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+				"hashCode", "()I", false);
+		mv.visitLookupSwitchInsn(lDefault, new int[] { "a".hashCode() },
+				new Label[] { lCaseA });
+
+		mv.visitLabel(lCaseA);
+		mv.visitLineNumber(11, lCaseA);
+		mv.visitVarInsn(Opcodes.ALOAD, 1);
+		mv.visitLdcInsn("a");
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "equals",
+				"(Ljava/lang/Object;)Z", false);
+		mv.visitJumpInsn(Opcodes.IFNE, lBodyA);
+		mv.visitJumpInsn(Opcodes.GOTO, lDefault);
+
+		mv.visitLabel(lBodyA);
+		mv.visitLineNumber(20, lBodyA);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitLabel(lDefault);
+		mv.visitLineNumber(30, lDefault);
+		mv.visitInsn(Opcodes.ICONST_0);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitMaxs(0, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	static byte[] generateKotlinSafeCallChainClass(final String internalName) {
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "chain",
+				"(Ljava/lang/String;)Ljava/lang/String;", null, null);
+		mv.visitCode();
+		final Label l1 = new Label();
+		final Label l2 = new Label();
+		final Label lNull = new Label();
+		final Label lEnd = new Label();
+
+		mv.visitLabel(l1);
+		mv.visitLineNumber(10, l1);
+		mv.visitVarInsn(Opcodes.ALOAD, 0);
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitJumpInsn(Opcodes.IFNULL, lNull);
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "trim",
+				"()Ljava/lang/String;", false);
+
+		mv.visitLabel(l2);
+		mv.visitLineNumber(20, l2);
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitJumpInsn(Opcodes.IFNULL, lNull);
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+				"toLowerCase", "()Ljava/lang/String;", false);
+		mv.visitJumpInsn(Opcodes.GOTO, lEnd);
+
+		mv.visitLabel(lNull);
+		mv.visitLineNumber(30, lNull);
+		mv.visitInsn(Opcodes.POP);
+		mv.visitInsn(Opcodes.ACONST_NULL);
+
+		mv.visitLabel(lEnd);
+		mv.visitLineNumber(40, lEnd);
+		mv.visitInsn(Opcodes.ARETURN);
+
+		mv.visitMaxs(0, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	static byte[] generateChainingKotlinWhenStringClass(
+			final String internalName) {
+		// Triggers BOTH StringSwitchFilter (on ASTORE 1 reading LOOKUPSWITCH.0)
+		// AND KotlinWhenStringFilter (on ALOAD 1 replacing LOOKUPSWITCH)
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "eval",
+				"(Ljava/lang/String;)I", null, null);
+		mv.visitCode();
+		final Label lStart = new Label();
+		final Label lCaseA = new Label();
+		final Label lBodyA = new Label();
+		final Label lDefault = new Label();
+
+		mv.visitLabel(lStart);
+		mv.visitLineNumber(10, lStart);
+		mv.visitVarInsn(Opcodes.ALOAD, 0);
+		mv.visitVarInsn(Opcodes.ASTORE, 1);
+		mv.visitVarInsn(Opcodes.ALOAD, 1);
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+				"hashCode", "()I", false);
+		mv.visitLookupSwitchInsn(lDefault, new int[] { "a".hashCode() },
+				new Label[] { lCaseA });
+
+		mv.visitLabel(lCaseA);
+		mv.visitLineNumber(11, lCaseA);
+		mv.visitVarInsn(Opcodes.ALOAD, 1);
+		mv.visitLdcInsn("a");
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "equals",
+				"(Ljava/lang/Object;)Z", false);
+		mv.visitJumpInsn(Opcodes.IFEQ, lDefault);
+
+		mv.visitLabel(lBodyA);
+		mv.visitLineNumber(20, lBodyA);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitLabel(lDefault);
+		mv.visitLineNumber(30, lDefault);
+		mv.visitInsn(Opcodes.ICONST_0);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitMaxs(0, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateChainingStringSwitchExhaustiveClass(
+			final String internalName) {
+		// Triggers BOTH StringSwitchFilter (replaces ASTORE reading sw.0) AND
+		// ExhaustiveSwitchFilter (replaces sw via ignoreDefaultBranch on same
+		// line)
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "eval",
+				"(Ljava/lang/String;)I", null, null);
+		mv.visitCode();
+		final Label lStart = new Label();
+		final Label lCaseA = new Label();
+		final Label lBodyA = new Label();
+		final Label lDefault = new Label();
+
+		mv.visitLabel(lStart);
+		mv.visitLineNumber(10, lStart);
+		mv.visitVarInsn(Opcodes.ALOAD, 0);
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitVarInsn(Opcodes.ASTORE, 1);
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+				"hashCode", "()I", false);
+		mv.visitLookupSwitchInsn(lDefault, new int[] { "a".hashCode() },
+				new Label[] { lCaseA });
+
+		mv.visitLabel(lCaseA);
+		mv.visitLineNumber(11, lCaseA);
+		mv.visitVarInsn(Opcodes.ALOAD, 1);
+		mv.visitLdcInsn("a");
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "equals",
+				"(Ljava/lang/Object;)Z", false);
+		mv.visitJumpInsn(Opcodes.IFNE, lBodyA);
+		mv.visitJumpInsn(Opcodes.GOTO, lDefault);
+
+		mv.visitLabel(lBodyA);
+		mv.visitLineNumber(20, lBodyA);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitLabel(lDefault);
+		mv.visitLineNumber(10, lDefault);
+		mv.visitTypeInsn(Opcodes.NEW, "java/lang/MatchException");
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitInsn(Opcodes.ACONST_NULL);
+		mv.visitInsn(Opcodes.ACONST_NULL);
+		mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/MatchException",
+				"<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", false);
+		mv.visitInsn(Opcodes.ATHROW);
+
+		mv.visitMaxs(0, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateChainingStringSwitchKotlinWhenClass(
+			final String internalName) {
+		// Triggers StringSwitchFilter (replaces ASTORE reading sw.0) AND
+		// KotlinWhenFilter (replaces sw via ignoreDefaultBranch)
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "eval",
+				"(Ljava/lang/String;)I", null, null);
+		mv.visitCode();
+		final Label lStart = new Label();
+		final Label lCaseA = new Label();
+		final Label lBodyA = new Label();
+		final Label lDefault = new Label();
+
+		mv.visitLabel(lStart);
+		mv.visitLineNumber(10, lStart);
+		mv.visitVarInsn(Opcodes.ALOAD, 0);
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitVarInsn(Opcodes.ASTORE, 1);
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+				"hashCode", "()I", false);
+		mv.visitLookupSwitchInsn(lDefault, new int[] { "a".hashCode() },
+				new Label[] { lCaseA });
+
+		mv.visitLabel(lCaseA);
+		mv.visitLineNumber(11, lCaseA);
+		mv.visitVarInsn(Opcodes.ALOAD, 1);
+		mv.visitLdcInsn("a");
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "equals",
+				"(Ljava/lang/Object;)Z", false);
+		mv.visitJumpInsn(Opcodes.IFNE, lBodyA);
+		mv.visitJumpInsn(Opcodes.GOTO, lDefault);
+
+		mv.visitLabel(lBodyA);
+		mv.visitLineNumber(20, lBodyA);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitLabel(lDefault);
+		mv.visitLineNumber(30, lDefault);
+		mv.visitTypeInsn(Opcodes.NEW, "kotlin/NoWhenBranchMatchedException");
+		mv.visitInsn(Opcodes.DUP);
+		mv.visitMethodInsn(Opcodes.INVOKESPECIAL,
+				"kotlin/NoWhenBranchMatchedException", "<init>", "()V", false);
+		mv.visitInsn(Opcodes.ATHROW);
+
+		mv.visitMaxs(0, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateClassWithoutLines(final String internalName) {
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "branch", "(Z)I", null,
+				null);
+		mv.visitCode();
+		final Label lFalse = new Label();
+		mv.visitVarInsn(Opcodes.ILOAD, 0);
+		mv.visitJumpInsn(Opcodes.IFEQ, lFalse);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+		mv.visitLabel(lFalse);
+		mv.visitInsn(Opcodes.ICONST_0);
+		mv.visitInsn(Opcodes.IRETURN);
+		mv.visitMaxs(0, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateClassWithZeroLine(final String internalName) {
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "zero", "()I", null,
+				null);
+		mv.visitCode();
+		final Label l0 = new Label();
+		mv.visitLabel(l0);
+		mv.visitLineNumber(0, l0);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+		mv.visitMaxs(1, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateSharedLineFilteredAndKeptClass(
+			final String internalName) {
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+
+		// Private empty no-arg constructor at line 20 (filtered out by
+		// PrivateEmptyNoArgConstructorFilter)
+		final MethodVisitor init = cw.visitMethod(Opcodes.ACC_PRIVATE, "<init>",
+				"()V", null, null);
+		init.visitCode();
+		final Label lInit = new Label();
+		init.visitLabel(lInit);
+		init.visitLineNumber(20, lInit);
+		init.visitVarInsn(Opcodes.ALOAD, 0);
+		init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object",
+				"<init>", "()V", false);
+		init.visitInsn(Opcodes.RETURN);
+		init.visitMaxs(1, 1);
+		init.visitEnd();
+
+		// Kept static method sharing line 20
+		final MethodVisitor kept = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "kept", "()I", null,
+				null);
+		kept.visitCode();
+		final Label lKept = new Label();
+		kept.visitLabel(lKept);
+		kept.visitLineNumber(20, lKept);
+		kept.visitInsn(Opcodes.ICONST_1);
+		kept.visitInsn(Opcodes.IRETURN);
+		kept.visitMaxs(1, 0);
+		kept.visitEnd();
+
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	static byte[] generateKotlinCrossClassInlineCaller(
+			final String internalName, final String sourceFile,
+			final int inlinedOutputLine, final int callerLine) {
+		final String smap = "SMAP\n" + sourceFile + "\nKotlin\n*S Kotlin\n*F\n"
+				+ "+ 1 " + sourceFile + "\n" + internalName + "\n"
+				+ "+ 2 Callee.kt\norg/jacoco/tia/test/KotlinInlineCallee\n"
+				+ "*L\n" + "1#1,40:1\n" + "10#2,2:" + inlinedOutputLine + "\n"
+				+ "*E\n";
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitSource(sourceFile, smap);
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "call", "(Z)I", null,
+				null);
+		mv.visitCode();
+		final Label lCaller = new Label();
+		final Label lInlined = new Label();
+
+		mv.visitLabel(lCaller);
+		mv.visitLineNumber(callerLine, lCaller);
+		mv.visitVarInsn(Opcodes.ILOAD, 0);
+		mv.visitJumpInsn(Opcodes.IFEQ, lInlined);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitLabel(lInlined);
+		mv.visitLineNumber(inlinedOutputLine, lInlined);
+		mv.visitInsn(Opcodes.ICONST_2);
+		mv.visitInsn(Opcodes.IRETURN);
+
+		mv.visitMaxs(1, 1);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateKotlinSerializableCompanion(
+			final String internalName, final int initLine,
+			final int serializerLine) {
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		final MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>",
+				"()V", null, null);
+		init.visitCode();
+		final Label lInit = new Label();
+		init.visitLabel(lInit);
+		init.visitLineNumber(initLine, lInit);
+		init.visitVarInsn(Opcodes.ALOAD, 0);
+		init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object",
+				"<init>", "()V", false);
+		init.visitInsn(Opcodes.RETURN);
+		init.visitMaxs(1, 1);
+		init.visitEnd();
+
+		final MethodVisitor ser = cw.visitMethod(Opcodes.ACC_PUBLIC,
+				"serializer", "()Lkotlinx/serialization/KSerializer;", null,
+				null);
+		ser.visitCode();
+		final Label lSer = new Label();
+		ser.visitLabel(lSer);
+		ser.visitLineNumber(serializerLine, lSer);
+		ser.visitFieldInsn(Opcodes.GETSTATIC, internalName + "$Serializer",
+				"INSTANCE", "L" + internalName + "$Serializer;");
+		ser.visitTypeInsn(Opcodes.CHECKCAST,
+				"kotlinx/serialization/KSerializer");
+		ser.visitInsn(Opcodes.ARETURN);
+		ser.visitMaxs(1, 1);
+		ser.visitEnd();
+
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateKotlinSameClassInlineFixture(
+			final String internalName) {
+		final String smap = "SMAP\nSameClass.kt\nKotlin\n*S Kotlin\n*F\n"
+				+ "+ 1 SameClass.kt\n" + internalName + "\n" + "*L\n"
+				+ "1#1,30:1\n" + "15#1:100\n" + "*E\n";
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitSource("SameClass.kt", smap);
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		// Original inline function at line 15
+		final MethodVisitor inlined = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "helper", "()I", null,
+				null);
+		inlined.visitCode();
+		final Label lHelper = new Label();
+		inlined.visitLabel(lHelper);
+		inlined.visitLineNumber(15, lHelper);
+		inlined.visitInsn(Opcodes.ICONST_1);
+		inlined.visitInsn(Opcodes.IRETURN);
+		inlined.visitMaxs(1, 0);
+		inlined.visitEnd();
+
+		// Caller in same class with inlined body mapped from output line 100 ->
+		// input line 15
+		final MethodVisitor caller = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "caller", "(Z)I", null,
+				null);
+		caller.visitCode();
+		final Label lCaller = new Label();
+		final Label lInlinedCopy = new Label();
+		caller.visitLabel(lCaller);
+		caller.visitLineNumber(25, lCaller);
+		caller.visitVarInsn(Opcodes.ILOAD, 0);
+		caller.visitJumpInsn(Opcodes.IFEQ, lInlinedCopy);
+		caller.visitInsn(Opcodes.ICONST_0);
+		caller.visitInsn(Opcodes.IRETURN);
+
+		caller.visitLabel(lInlinedCopy);
+		caller.visitLineNumber(100, lInlinedCopy);
+		caller.visitInsn(Opcodes.ICONST_2);
+		caller.visitInsn(Opcodes.IRETURN);
+		caller.visitMaxs(1, 1);
+		caller.visitEnd();
+
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateMalformedSmapKotlinClass(
+			final String internalName) {
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		cw.visitSource("Broken.kt", "NOT_A_VALID_SMAP");
+		cw.visitAnnotation(Filters.KOTLIN_METADATA_DESC, true).visitEnd();
+
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()I", null,
+				null);
+		mv.visitCode();
+		final Label l0 = new Label();
+		mv.visitLabel(l0);
+		mv.visitLineNumber(10, l0);
+		mv.visitInsn(Opcodes.ICONST_1);
+		mv.visitInsn(Opcodes.IRETURN);
+		mv.visitMaxs(1, 0);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] generateJsrSubroutineClass(
+			final String internalName) {
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V1_5, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+				internalName, null, "java/lang/Object", null);
+		final MethodVisitor mv = cw.visitMethod(
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "legacy", "()V", null,
+				null);
+		mv.visitCode();
+		final Label sub = new Label();
+		mv.visitJumpInsn(Opcodes.JSR, sub);
+		mv.visitInsn(Opcodes.RETURN);
+		mv.visitLabel(sub);
+		mv.visitVarInsn(Opcodes.ASTORE, 0);
+		mv.visitVarInsn(Opcodes.RET, 0);
+		mv.visitMaxs(1, 1);
+		mv.visitEnd();
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	record StockCoverage(Set<MethodId> methods, Set<Integer> lines) {
+	}
+
+	static StockCoverage stockCoverage(final byte[] classBytes,
 			final boolean[] probes) throws IOException {
 		final long classId = CRC64.classId(classBytes);
 		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
@@ -1196,16 +2325,37 @@ class ProbeMappingCacheTest {
 				probes.clone()));
 		final CoverageBuilder builder = new CoverageBuilder();
 		final Analyzer analyzer = new Analyzer(store, builder);
-		analyzer.analyzeClass(classBytes, reader.getClassName());
-		final Set<MethodId> result = new HashSet<>();
+		analyzer.analyzeClass(classBytes.clone(), reader.getClassName());
+		final Set<MethodId> methods = new HashSet<>();
+		final Set<Integer> lines = new HashSet<>();
 		for (final IClassCoverage cc : builder.getClasses()) {
 			for (final IMethodCoverage mc : cc.getMethods()) {
 				if (mc.getMethodCounter().getCoveredCount() > 0) {
-					result.add(new MethodId(mc.getName(), mc.getDesc()));
+					methods.add(new MethodId(mc.getName(), mc.getDesc()));
+				}
+			}
+			final int firstLine = cc.getFirstLine();
+			final int lastLine = cc.getLastLine();
+			if (firstLine != ISourceNode.UNKNOWN_LINE) {
+				for (int line = firstLine; line <= lastLine; line++) {
+					if (cc.getLine(line).getInstructionCounter()
+							.getCoveredCount() > 0) {
+						lines.add(Integer.valueOf(line));
+					}
 				}
 			}
 		}
-		return result;
+		return new StockCoverage(methods, lines);
+	}
+
+	static Set<MethodId> stockHitMethods(final byte[] classBytes,
+			final boolean[] probes) throws IOException {
+		return stockCoverage(classBytes, probes).methods();
+	}
+
+	static Set<Integer> stockHitLines(final byte[] classBytes,
+			final boolean[] probes) throws IOException {
+		return stockCoverage(classBytes, probes).lines();
 	}
 
 }

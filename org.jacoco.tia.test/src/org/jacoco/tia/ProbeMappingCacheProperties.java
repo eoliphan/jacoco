@@ -20,7 +20,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 import java.util.function.IntUnaryOperator;
 
 import org.jacoco.core.analysis.Analyzer;
@@ -79,6 +78,7 @@ class ProbeMappingCacheProperties {
 			loadFixture(
 					ProbeMappingCacheTest.PopulatedStandardRangeFixture.class),
 			loadFixture(ProbeMappingCacheTest.FilteredMethodsFixture.class),
+			loadFixture(ProbeMappingCacheTest.TryFinallyLineFixture.class),
 			loadFixture(
 					ProbeMappingCacheTest.ExhaustiveEnumSwitchFixture.class),
 			loadFixture(
@@ -87,33 +87,47 @@ class ProbeMappingCacheProperties {
 			loadFixture(ProbeMappingCacheTest.SampleEnum.class),
 			loadFixture(ComplexJavaFiltersFixture.class),
 			loadFixture(Analyzer.class), loadFixture(ClassAnalyzer.class),
-			loadFixture(CRC64.class));
+			loadFixture(CRC64.class),
+			loadBytes(ProbeMappingCacheTest.generateEcjStringSwitchClass(
+					"org/jacoco/tia/test/PropEcjStringSwitch")),
+			loadBytes(ProbeMappingCacheTest.generateKotlinSafeCallChainClass(
+					"org/jacoco/tia/test/PropKotlinSafeCall")),
+			loadBytes(
+					ProbeMappingCacheTest.generateKotlinCrossClassInlineCaller(
+							"org/jacoco/tia/test/PropKotlinInlineCaller",
+							"PropCaller.kt", 80, 25)),
+			loadBytes(
+					ProbeMappingCacheTest.generateChainingKotlinWhenStringClass(
+							"org/jacoco/tia/test/PropChainingWhenString")));
 
 	private static final ProbeMappingCache SHARED_STANDARD_CACHE = new ProbeMappingCache();
 
 	private static FixtureData loadFixture(final Class<?> type) {
 		try {
-			final byte[] bytes = ProbeMappingCacheTest.classBytesOf(type);
-			final long classId = CRC64.classId(bytes);
-			final ClassReader reader = InstrSupport.classReaderFor(bytes);
-			final String className = reader.getClassName();
-			final int stdCount = ProbeCounter
-					.count(reader,
-							org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
-					.getCount();
-			final int selectiveCount = ProbeCounter.count(reader,
-					org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE)
-					.getCount();
-			final ProbeLayoutFingerprint fpNone = ProbeLayoutFingerprint
-					.compute(bytes, EntryProbePolicy.NONE);
-			final ProbeLayoutFingerprint fpSelective = ProbeLayoutFingerprint
-					.compute(bytes, EntryProbePolicy.SELECTIVE);
-			return new FixtureData(bytes, classId, className, stdCount,
-					selectiveCount, fpNone, fpSelective);
+			return loadBytes(ProbeMappingCacheTest.classBytesOf(type));
 		} catch (final IOException e) {
 			throw new AssertionError("Failed to load fixture " + type.getName(),
 					e);
 		}
+	}
+
+	private static FixtureData loadBytes(final byte[] bytes) {
+		final long classId = CRC64.classId(bytes);
+		final ClassReader reader = InstrSupport.classReaderFor(bytes);
+		final String className = reader.getClassName();
+		final int stdCount = ProbeCounter
+				.count(reader,
+						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
+				.getCount();
+		final int selectiveCount = ProbeCounter.count(reader,
+				org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE)
+				.getCount();
+		final ProbeLayoutFingerprint fpNone = ProbeLayoutFingerprint
+				.compute(bytes, EntryProbePolicy.NONE);
+		final ProbeLayoutFingerprint fpSelective = ProbeLayoutFingerprint
+				.compute(bytes, EntryProbePolicy.SELECTIVE);
+		return new FixtureData(bytes, classId, className, stdCount,
+				selectiveCount, fpNone, fpSelective);
 	}
 
 	@Provide
@@ -126,8 +140,8 @@ class ProbeMappingCacheProperties {
 		return Arbitraries.of(0, 5, 25, 50, 100);
 	}
 
-	@Property(tries = 200)
-	void standard_method_hits_match_stock_analyzer_for_arbitrary_probe_vectors(
+	@Property(tries = 250)
+	void standard_method_and_line_hits_match_stock_analyzer_for_arbitrary_probe_vectors(
 			@ForAll("fixtureIndices") final int fixtureIndex,
 			@ForAll("hitDensityPercent") final int densityPercent,
 			@ForAll final long seed) throws IOException {
@@ -143,15 +157,17 @@ class ProbeMappingCacheProperties {
 		final ProbeMappingResult.Resolved resolved = assertInstanceOf(
 				ProbeMappingResult.Resolved.class, result);
 
-		final Set<MethodId> expected = ProbeMappingCacheTest
-				.stockHitMethods(fixture.classBytes, probes);
-		assertEquals(expected, resolved.hitMethods(),
-				"Mismatch for " + fixture.className);
+		final ProbeMappingCacheTest.StockCoverage expected = ProbeMappingCacheTest
+				.stockCoverage(fixture.classBytes, probes);
+		assertEquals(expected.methods(), resolved.hitMethods(),
+				"Method mismatch for " + fixture.className);
+		assertEquals(expected.lines(), resolved.hitLines(),
+				"Line mismatch for " + fixture.className);
 		assertTrue(resolved.enteredMethods().isEmpty());
 	}
 
-	@Property(tries = 150)
-	void tail_probe_hits_never_interfere_with_standard_method_hits(
+	@Property(tries = 180)
+	void tail_probe_hits_never_interfere_with_standard_method_and_line_hits(
 			@ForAll("fixtureIndices") final int fixtureIndex,
 			@ForAll("hitDensityPercent") final int stdDensity,
 			@ForAll("hitDensityPercent") final int tailDensity,
@@ -177,10 +193,14 @@ class ProbeMappingCacheProperties {
 		final ProbeMappingResult.Resolved resolved = assertInstanceOf(
 				ProbeMappingResult.Resolved.class, result);
 
-		final Set<MethodId> expectedStandard = ProbeMappingCacheTest
-				.stockHitMethods(fixture.classBytes, probes);
-		assertEquals(expectedStandard, resolved.hitMethods(),
-				"Standard mismatch under SELECTIVE for " + fixture.className);
+		final ProbeMappingCacheTest.StockCoverage expectedStandard = ProbeMappingCacheTest
+				.stockCoverage(fixture.classBytes, probes);
+		assertEquals(expectedStandard.methods(), resolved.hitMethods(),
+				"Standard method mismatch under SELECTIVE for "
+						+ fixture.className);
+		assertEquals(expectedStandard.lines(), resolved.hitLines(),
+				"Standard line mismatch under SELECTIVE for "
+						+ fixture.className);
 
 		final boolean hasTail = fixture.totalSelectiveProbeCount > fixture.stdProbeCount;
 		assertEquals(hasTail, resolved.entryEvidenceAvailable());

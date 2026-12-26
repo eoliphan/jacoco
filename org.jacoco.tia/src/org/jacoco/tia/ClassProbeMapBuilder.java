@@ -95,7 +95,7 @@ final class ClassProbeMapBuilder {
 			return layout.fingerprint;
 		} catch (final InstrumentedClassException e) {
 			throw new IllegalArgumentException(e.getMessage(), e);
-		} catch (final RuntimeException e) {
+		} catch (final RuntimeException | AssertionError e) {
 			throw new IllegalArgumentException(
 					"Unable to parse class bytes: " + e.getMessage(), e);
 		}
@@ -119,7 +119,7 @@ final class ClassProbeMapBuilder {
 		} catch (final InstrumentedClassException e) {
 			return BuildOutcome.failure(
 					UnavailableReason.INSTRUMENTED_CLASS_BYTES, e.getMessage());
-		} catch (final RuntimeException e) {
+		} catch (final RuntimeException | AssertionError e) {
 			return BuildOutcome.failure(UnavailableReason.INVALID_CLASS_BYTES,
 					"Unable to analyze class bytes: " + e.getMessage());
 		}
@@ -128,10 +128,11 @@ final class ClassProbeMapBuilder {
 				filterPolicy, entryProbePolicy, classId, analysis.className,
 				analysis.totalProbeCount, analysis.fingerprint);
 		final ClassProbeMap map = new ClassProbeMap(key, classBytesSha256,
-				analysis.standardProbeCount, analysis.methods,
-				analysis.methodProbeOffsets, analysis.filteredMethods,
-				analysis.standardProbeToMethod, analysis.tailProbeToMethod,
-				analysis.staticMappingSupported);
+				analysis.skippedByAnalyzer, analysis.standardProbeCount,
+				analysis.methods, analysis.methodProbeOffsets,
+				analysis.filteredMethods, analysis.standardProbeToMethod,
+				analysis.probeLineOffsets, analysis.probeLines,
+				analysis.tailProbeToMethod, analysis.staticMappingSupported);
 		return BuildOutcome.success(map);
 	}
 
@@ -184,10 +185,41 @@ final class ClassProbeMapBuilder {
 			filtered[i] = visitor.filteredMethods.get(i).booleanValue();
 		}
 
-		return new LayoutAnalysis(className, standardProbeCount,
-				standardProbeCount + entryProbeCount, fingerprint, methods,
-				offsets, filtered, visitor.standardProbeToMethod,
-				visitor.tailProbeToMethod, visitor.staticMappingSupported);
+		final int[] standardProbeToMethod;
+		final int[] probeLineOffsets;
+		final int[] probeLines;
+		if (computeMethodMap && visitor.staticMappingSupported) {
+			standardProbeToMethod = visitor.standardProbeToMethod;
+			probeLineOffsets = new int[standardProbeCount + 1];
+			final int[][] sortedLines = new int[standardProbeCount][];
+			int totalLineEntries = 0;
+			for (int p = 0; p < standardProbeCount; p++) {
+				final IntList bucket = visitor.linesByProbe[p];
+				final int[] unique = bucket == null ? new int[0]
+						: bucket.toSortedUniqueArray();
+				sortedLines[p] = unique;
+				totalLineEntries += unique.length;
+				probeLineOffsets[p + 1] = totalLineEntries;
+			}
+			probeLines = new int[totalLineEntries];
+			for (int p = 0; p < standardProbeCount; p++) {
+				final int[] unique = sortedLines[p];
+				if (unique.length > 0) {
+					System.arraycopy(unique, 0, probeLines, probeLineOffsets[p],
+							unique.length);
+				}
+			}
+		} else {
+			standardProbeToMethod = new int[0];
+			probeLineOffsets = new int[0];
+			probeLines = new int[0];
+		}
+
+		return new LayoutAnalysis(className, skippedByAnalyzer,
+				standardProbeCount, standardProbeCount + entryProbeCount,
+				fingerprint, methods, offsets, filtered, standardProbeToMethod,
+				probeLineOffsets, probeLines, visitor.tailProbeToMethod,
+				visitor.staticMappingSupported);
 	}
 
 	private static ProbeLayoutFingerprint computeDigest(
@@ -294,11 +326,41 @@ final class ClassProbeMapBuilder {
 		}
 	}
 
-	private record LayoutAnalysis(String className, int standardProbeCount,
-			int totalProbeCount, ProbeLayoutFingerprint fingerprint,
-			MethodId[] methods, int[] methodProbeOffsets,
-			boolean[] filteredMethods, int[] standardProbeToMethod,
-			int[] tailProbeToMethod, boolean staticMappingSupported) {
+	private record LayoutAnalysis(String className, boolean skippedByAnalyzer,
+			int standardProbeCount, int totalProbeCount,
+			ProbeLayoutFingerprint fingerprint, MethodId[] methods,
+			int[] methodProbeOffsets, boolean[] filteredMethods,
+			int[] standardProbeToMethod, int[] probeLineOffsets,
+			int[] probeLines, int[] tailProbeToMethod,
+			boolean staticMappingSupported) {
+	}
+
+	private static final class IntList {
+
+		private int[] elements = new int[4];
+		private int size = 0;
+
+		void add(final int value) {
+			if (size == elements.length) {
+				elements = Arrays.copyOf(elements, elements.length * 2);
+			}
+			elements[size++] = value;
+		}
+
+		int[] toSortedUniqueArray() {
+			if (size == 0) {
+				return new int[0];
+			}
+			final int[] copy = Arrays.copyOf(elements, size);
+			Arrays.sort(copy);
+			int unique = 1;
+			for (int i = 1; i < copy.length; i++) {
+				if (copy[i] != copy[unique - 1]) {
+					copy[unique++] = copy[i];
+				}
+			}
+			return unique == copy.length ? copy : Arrays.copyOf(copy, unique);
+		}
 	}
 
 	private record ProbeMeaning(int kind, String methodName, String methodDesc,
@@ -349,6 +411,7 @@ final class ClassProbeMapBuilder {
 		private final ProbeMeaning[] standardMeanings;
 		private final ProbeMeaning[] tailMeanings;
 		private final int[] standardProbeToMethod;
+		private final IntList[] linesByProbe;
 		private final int[] tailProbeToMethod;
 
 		private final List<MethodId> methods = new ArrayList<>();
@@ -369,6 +432,9 @@ final class ClassProbeMapBuilder {
 			this.tailMeanings = new ProbeMeaning[entryProbeCount];
 			this.standardProbeToMethod = new int[standardProbeCount];
 			Arrays.fill(this.standardProbeToMethod, -1);
+			this.linesByProbe = computeMethodMap
+					? new IntList[standardProbeCount]
+					: null;
 			this.tailProbeToMethod = new int[entryProbeCount];
 			Arrays.fill(this.tailProbeToMethod, -1);
 		}
@@ -385,14 +451,38 @@ final class ClassProbeMapBuilder {
 		@Override
 		public AnnotationVisitor visitAnnotation(final String desc,
 				final boolean visible) {
-			if (sourceDebugExtension != null
+			if (computeMethodMap && !skippedByAnalyzer
+					&& sourceDebugExtension != null
 					&& Filters.KOTLIN_METADATA_DESC.equals(desc)) {
 				smap = new KotlinSMAP(getSourceFileName(),
 						sourceDebugExtension);
 				sourceDebugExtension = null;
+				if (hasSameClassNonIdentityMapping(smap, className)) {
+					staticMappingSupported = false;
+				}
 			}
 			classAnnotations.add(desc);
 			return super.visitAnnotation(desc, visible);
+		}
+
+		private static boolean hasSameClassNonIdentityMapping(
+				final KotlinSMAP smap, final String className) {
+			for (final KotlinSMAP.Mapping mapping : smap.mappings()) {
+				if (className.equals(mapping.inputClassName()) && mapping
+						.inputStartLine() != mapping.outputStartLine()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		private void addProbeLine(final int probeId, final int line) {
+			IntList bucket = linesByProbe[probeId];
+			if (bucket == null) {
+				bucket = new IntList();
+				linesByProbe[probeId] = bucket;
+			}
+			bucket.add(line);
 		}
 
 		@Override
@@ -427,7 +517,7 @@ final class ClassProbeMapBuilder {
 			filteredMethods.add(Boolean.TRUE);
 
 			final StaticInstructionsBuilder builder = new StaticInstructionsBuilder(
-					computeMethodMap);
+					computeMethodMap && staticMappingSupported);
 			return new StaticMethodVisitor(name, desc, methodIndex, builder);
 		}
 
@@ -525,7 +615,7 @@ final class ClassProbeMapBuilder {
 					tailMeanings[tailSlot] = ProbeMeaning.entry(methodName,
 							methodDesc);
 				}
-				if (!computeMethodMap) {
+				if (!computeMethodMap || !staticMappingSupported) {
 					return;
 				}
 
@@ -535,7 +625,7 @@ final class ClassProbeMapBuilder {
 						instructions);
 				filter.filter(methodNode, StaticClassVisitor.this, calculator);
 
-				if (!calculator.isNonChaining()) {
+				if (!calculator.isSupported()) {
 					staticMappingSupported = false;
 					return;
 				}
@@ -549,6 +639,15 @@ final class ClassProbeMapBuilder {
 							.nextSetBit(0); p >= 0; p = result.hitProbes
 									.nextSetBit(p + 1)) {
 						standardProbeToMethod[p] = methodIndex;
+					}
+					for (final Map.Entry<Integer, BitSet> lineEntry : result.lineToProbes
+							.entrySet()) {
+						final int line = lineEntry.getKey().intValue();
+						final BitSet lineProbes = lineEntry.getValue();
+						for (int p = lineProbes.nextSetBit(
+								0); p >= 0; p = lineProbes.nextSetBit(p + 1)) {
+							addProbeLine(p, line);
+						}
 					}
 				}
 			}
@@ -979,17 +1078,32 @@ final class ClassProbeMapBuilder {
 			this.instructions = instructions;
 		}
 
-		boolean isNonChaining() {
+		boolean isSupported() {
+			for (final Map.Entry<AbstractInsnNode, AbstractInsnNode> entry : merged
+					.entrySet()) {
+				final AbstractInsnNode node = entry.getKey();
+				if (node == null || !instructions.containsKey(node)) {
+					return false;
+				}
+				final AbstractInsnNode rep = findRepresentative(node);
+				if (rep == null || !instructions.containsKey(rep)) {
+					return false;
+				}
+			}
 			for (final Map.Entry<AbstractInsnNode, Replacements> entry : replacements
 					.entrySet()) {
 				final AbstractInsnNode target = entry.getKey();
-				if (!instructions.containsKey(target)) {
+				final Replacements replacement = entry.getValue();
+				if (target == null || replacement == null
+						|| !instructions.containsKey(target)) {
 					return false;
 				}
-				for (final Collection<Replacements.InstructionBranch> branch : entry
-						.getValue().values()) {
+				for (final Collection<Replacements.InstructionBranch> branch : replacement
+						.values()) {
 					for (final Replacements.InstructionBranch from : branch) {
-						if (!instructions.containsKey(from.instruction)) {
+						if (from == null || from.instruction == null
+								|| from.branch < 0 || !instructions
+										.containsKey(from.instruction)) {
 							return false;
 						}
 						if (from.instruction != target
@@ -1008,14 +1122,25 @@ final class ClassProbeMapBuilder {
 
 			boolean containsCode = false;
 			final BitSet hitProbes = new BitSet();
+			final Map<Integer, BitSet> lineToProbes = new HashMap<>();
 			for (final Map.Entry<AbstractInsnNode, StaticInstruction> entry : instructions
 					.entrySet()) {
 				if (!ignored.contains(entry.getKey())) {
 					containsCode = true;
-					hitProbes.or(entry.getValue().allProbes());
+					final StaticInstruction insn = entry.getValue();
+					final BitSet insnProbes = insn.allProbes();
+					if (!insnProbes.isEmpty()) {
+						hitProbes.or(insnProbes);
+						if (insn.line != ISourceNode.UNKNOWN_LINE) {
+							lineToProbes
+									.computeIfAbsent(Integer.valueOf(insn.line),
+											k -> new BitSet())
+									.or(insnProbes);
+						}
+					}
 				}
 			}
-			return new MethodResult(containsCode, hitProbes);
+			return new MethodResult(containsCode, hitProbes, lineToProbes);
 		}
 
 		private void applyMerges() {
@@ -1082,7 +1207,8 @@ final class ClassProbeMapBuilder {
 			this.replacements.put(source, replacements);
 		}
 
-		private record MethodResult(boolean containsCode, BitSet hitProbes) {
+		private record MethodResult(boolean containsCode, BitSet hitProbes,
+				Map<Integer, BitSet> lineToProbes) {
 		}
 	}
 

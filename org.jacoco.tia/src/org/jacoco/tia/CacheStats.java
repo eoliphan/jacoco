@@ -21,7 +21,11 @@ package org.jacoco.tia;
  *            number of lookups that did not find a matching cached mapping
  * @param builds
  *            number of mappings constructed from original class bytes
+ * @param stockFallbacks
+ *            number of lookups resolved via stock JaCoCo analysis instead of
+ *            the static probe mapping
  */
-public record CacheStats(long hits, long misses, long builds) {
+public record CacheStats(long hits, long misses, long builds,
+		long stockFallbacks) {
 
 }
