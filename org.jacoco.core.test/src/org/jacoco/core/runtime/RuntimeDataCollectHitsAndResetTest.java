@@ -266,6 +266,9 @@ public class RuntimeDataCollectHitsAndResetTest {
 					Long.valueOf(501L), "LoadedWhileConsumerBlocked", 3);
 			assertNotNull(newlyLoaded);
 			assertEquals(3, newlyLoaded.getProbes().length);
+			assertFalse(
+					"Collection should still be blocked in consumer callback",
+					collectionFuture.isDone());
 
 			allowConsumerToFinish.countDown();
 			collectionFuture.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -314,6 +317,9 @@ public class RuntimeDataCollectHitsAndResetTest {
 					Long.valueOf(502L), "LoadedDuringSessionCallback", 2);
 			assertNotNull(newlyLoaded);
 			assertEquals(2, newlyLoaded.getProbes().length);
+			assertFalse(
+					"Collection should still be blocked in session callback",
+					collectionFuture.isDone());
 
 			allowConsumerToFinish.countDown();
 			collectionFuture.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -413,6 +419,7 @@ public class RuntimeDataCollectHitsAndResetTest {
 		}
 
 		final AtomicBoolean stop = new AtomicBoolean(false);
+		final CountDownLatch writerReady = new CountDownLatch(1);
 		final ConcurrentLinkedQueue<RetainedPair> retained = new ConcurrentLinkedQueue<RetainedPair>();
 		final ExecutorService pool = Executors.newFixedThreadPool(4);
 		try {
@@ -422,6 +429,9 @@ public class RuntimeDataCollectHitsAndResetTest {
 					while (!stop.get()) {
 						final boolean[] probes = liveArrays[step % classCount];
 						probes[step % probes.length] = true;
+						if (step == 0) {
+							writerReady.countDown();
+						}
 						if (step % 17 == 0) {
 							data.setSessionId("concurrent-" + step);
 						}
@@ -430,6 +440,7 @@ public class RuntimeDataCollectHitsAndResetTest {
 					return null;
 				}
 			});
+			assertTrue(writerReady.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
 			final Future<Void> resetter = pool.submit(new Callable<Void>() {
 				public Void call() {
 					while (!stop.get()) {
@@ -441,8 +452,11 @@ public class RuntimeDataCollectHitsAndResetTest {
 			final Future<Integer> collector = pool
 					.submit(new Callable<Integer>() {
 						public Integer call() {
+							final long deadline = System.nanoTime()
+									+ TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
 							int cycles = 0;
-							for (int c = 0; c < 150; c++) {
+							while ((cycles < 150 || retained.isEmpty())
+									&& System.nanoTime() < deadline) {
 								data.collectHitsAndReset(
 										new IExecutionDataVisitor() {
 											public void visitClassExecution(
@@ -463,8 +477,8 @@ public class RuntimeDataCollectHitsAndResetTest {
 						}
 					});
 
-			assertEquals(Integer.valueOf(150),
-					collector.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(collector.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+					.intValue() >= 150);
 			stop.set(true);
 			writer.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 			resetter.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -472,6 +486,10 @@ public class RuntimeDataCollectHitsAndResetTest {
 			stop.set(true);
 			pool.shutdownNow();
 		}
+
+		assertFalse(
+				"Expected at least one collected snapshot during concurrent stress",
+				retained.isEmpty());
 
 		// Final mutations and reset after threads stop must still leave every
 		// retained snapshot identical to its delivery-time contents.
