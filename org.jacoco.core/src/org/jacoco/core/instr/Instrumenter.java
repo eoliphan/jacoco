@@ -50,7 +50,7 @@ public class Instrumenter {
 
 	private final SignatureRemover signatureRemover;
 
-	private boolean entryProbes;
+	private volatile boolean entryProbes;
 
 	/**
 	 * Creates a new instance based on the given runtime.

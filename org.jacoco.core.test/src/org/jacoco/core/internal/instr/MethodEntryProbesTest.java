@@ -502,6 +502,20 @@ public class MethodEntryProbesTest {
 			assertTrue("Expected entry probe hit for " + methodKey,
 					probes[entryId]);
 
+			// Independently verify all standard probes belonging to the
+			// failing method remain unhit.
+			final List<Integer> methodWrites = extractProbeWrites(instrumented)
+					.get(methodKey);
+			assertNotNull(methodWrites);
+			assertEquals(Integer.valueOf(entryId), methodWrites.get(0));
+			for (int i = 1; i < methodWrites.size(); i++) {
+				final int stdId = methodWrites.get(i).intValue();
+				assertTrue(stdId < counter.getStandardCount());
+				assertFalse("Standard probe " + stdId
+						+ " should remain unhit for " + methodKey,
+						probes[stdId]);
+			}
+
 			// Standard coverage from stock Analyzer must NOT treat the entry
 			// hit as covered instructions/lines/methods.
 			final IClassCoverage coverage = analyzeSingle(original, store);
@@ -531,10 +545,10 @@ public class MethodEntryProbesTest {
 		final byte[] clinitOriginal = TargetLoader
 				.getClassDataAsBytes(FailingClinitTarget.class);
 
-		verifyShapesAndClinit(downgradeVersion(shapesOriginal, Opcodes.V1_8),
-				downgradeVersion(clinitOriginal, Opcodes.V1_8));
-		verifyShapesAndClinit(upgradeVersion(shapesOriginal, Opcodes.V11),
-				upgradeVersion(clinitOriginal, Opcodes.V11));
+		verifyShapesAndClinit(withClassVersion(shapesOriginal, Opcodes.V1_8),
+				withClassVersion(clinitOriginal, Opcodes.V1_8));
+		verifyShapesAndClinit(withClassVersion(shapesOriginal, Opcodes.V11),
+				withClassVersion(clinitOriginal, Opcodes.V11));
 	}
 
 	private void verifyShapesAndClinit(final byte[] shapesOriginal,
@@ -571,6 +585,29 @@ public class MethodEntryProbesTest {
 					.indexOf(tcb.start);
 			assertTrue("Entry probe must precede try-catch start label",
 					entryBastoreIdx >= 0 && entryBastoreIdx < tcbStartIdx);
+
+			// Verify loopFromFirstInsn actually contains a backward jump to a
+			// label after the entry probe (confirming the fixture exercises
+			// a backward edge to the first original instruction).
+			final MethodNode loopMethod = findMethodNode(shapesNode,
+					"loopFromFirstInsn", "(I)I");
+			final int loopEntryBastoreIdx = findFirstBastoreIndex(loopMethod);
+			boolean foundBackwardEdgeAfterEntry = false;
+			for (int i = loopEntryBastoreIdx + 1; i < loopMethod.instructions
+					.size(); i++) {
+				final AbstractInsnNode insn = loopMethod.instructions.get(i);
+				if (insn instanceof JumpInsnNode) {
+					final int targetIdx = loopMethod.instructions
+							.indexOf(((JumpInsnNode) insn).label);
+					if (targetIdx > loopEntryBastoreIdx && targetIdx < i) {
+						foundBackwardEdgeAfterEntry = true;
+						break;
+					}
+				}
+			}
+			assertTrue(
+					"Expected backward jump targeting a label after entry probe",
+					foundBackwardEdgeAfterEntry);
 
 			final TargetLoader loader = new TargetLoader();
 			final Class<?> shapesClass = loader.add(shapesName,
@@ -1251,7 +1288,7 @@ public class MethodEntryProbesTest {
 		return cw.toByteArray();
 	}
 
-	private static byte[] downgradeVersion(final byte[] source,
+	private static byte[] withClassVersion(final byte[] source,
 			final int targetVersion) {
 		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
 			@Override
@@ -1270,11 +1307,6 @@ public class MethodEntryProbesTest {
 					}
 				}, 0);
 		return cw.toByteArray();
-	}
-
-	private static byte[] upgradeVersion(final byte[] source,
-			final int targetVersion) {
-		return downgradeVersion(source, targetVersion);
 	}
 
 	private static byte[] buildMixedClass(final int version,
