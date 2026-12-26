@@ -67,6 +67,15 @@ public class MethodInstrumenterTest {
 	}
 
 	@Test
+	public void testVisitEntryProbe() {
+		instrumenter.visitEntryProbe(44);
+
+		expectedVisitor.visitLdcInsn("Probe 44");
+
+		assertEquals(expected, actual);
+	}
+
+	@Test
 	public void testVisitInsnWithProbe() {
 		instrumenter.visitInsnWithProbe(Opcodes.RETURN, 3);
 

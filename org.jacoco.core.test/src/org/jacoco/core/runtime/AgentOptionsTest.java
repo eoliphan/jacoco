@@ -54,6 +54,7 @@ public class AgentOptionsTest {
 		assertEquals(AgentOptions.DEFAULT_PORT, options.getPort());
 		assertNull(options.getClassDumpDir());
 		assertFalse(options.getJmx());
+		assertFalse(options.getEntryProbes());
 
 		assertEquals("", options.toString());
 	}
@@ -87,6 +88,7 @@ public class AgentOptionsTest {
 		properties.put("port", "1234");
 		properties.put("classdumpdir", "target/dump");
 		properties.put("jmx", "true");
+		properties.put("entryprobes", "true");
 
 		AgentOptions options = new AgentOptions(properties);
 
@@ -105,6 +107,7 @@ public class AgentOptionsTest {
 		assertEquals(1234, options.getPort());
 		assertEquals("target/dump", options.getClassDumpDir());
 		assertTrue(options.getJmx());
+		assertTrue(options.getEntryProbes());
 	}
 
 	@Test
@@ -435,6 +438,34 @@ public class AgentOptionsTest {
 		AgentOptions options = new AgentOptions();
 		options.setJmx(true);
 		assertTrue(options.getJmx());
+	}
+
+	@Test
+	public void testGetEntryProbesTrue() {
+		AgentOptions options = new AgentOptions("entryprobes=true");
+		assertTrue(options.getEntryProbes());
+	}
+
+	@Test
+	public void testGetEntryProbesFalse() {
+		AgentOptions options = new AgentOptions("entryprobes=false");
+		assertFalse(options.getEntryProbes());
+	}
+
+	@Test
+	public void testSetEntryProbesTrue() {
+		AgentOptions options = new AgentOptions();
+		options.setEntryProbes(true);
+		assertTrue(options.getEntryProbes());
+		assertEquals("entryprobes=true", options.toString());
+	}
+
+	@Test
+	public void testSetEntryProbesFalse() {
+		AgentOptions options = new AgentOptions();
+		options.setEntryProbes(false);
+		assertFalse(options.getEntryProbes());
+		assertEquals("entryprobes=false", options.toString());
 	}
 
 	@Test

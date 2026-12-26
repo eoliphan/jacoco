@@ -12,7 +12,7 @@
  *******************************************************************************/
 package org.jacoco.core.internal.instr;
 
-import org.jacoco.core.internal.flow.ClassProbesAdapter;
+import org.jacoco.core.internal.flow.EntryProbePolicy;
 import org.jacoco.core.runtime.IExecutionDataAccessorGenerator;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -78,9 +78,7 @@ public final class ProbeArrayStrategyFactory {
 	}
 
 	private static ProbeCounter getProbeCounter(final ClassReader reader) {
-		final ProbeCounter counter = new ProbeCounter();
-		reader.accept(new ClassProbesAdapter(counter, false), 0);
-		return counter;
+		return ProbeCounter.count(reader, EntryProbePolicy.NONE);
 	}
 
 }

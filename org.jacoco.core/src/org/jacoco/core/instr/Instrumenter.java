@@ -29,10 +29,12 @@ import org.jacoco.core.internal.InputStreams;
 import org.jacoco.core.internal.Pack200Streams;
 import org.jacoco.core.internal.data.CRC64;
 import org.jacoco.core.internal.flow.ClassProbesAdapter;
+import org.jacoco.core.internal.flow.EntryProbePolicy;
 import org.jacoco.core.internal.instr.ClassInstrumenter;
 import org.jacoco.core.internal.instr.IProbeArrayStrategy;
 import org.jacoco.core.internal.instr.InstrSupport;
 import org.jacoco.core.internal.instr.ProbeArrayStrategyFactory;
+import org.jacoco.core.internal.instr.ProbeCounter;
 import org.jacoco.core.internal.instr.SignatureRemover;
 import org.jacoco.core.runtime.IExecutionDataAccessorGenerator;
 import org.objectweb.asm.ClassReader;
@@ -47,6 +49,8 @@ public class Instrumenter {
 	private final IExecutionDataAccessorGenerator accessorGenerator;
 
 	private final SignatureRemover signatureRemover;
+
+	private boolean entryProbes;
 
 	/**
 	 * Creates a new instance based on the given runtime.
@@ -72,6 +76,17 @@ public class Instrumenter {
 		signatureRemover.setActive(flag);
 	}
 
+	/**
+	 * Determines whether tail-appended method-entry probes should be inserted
+	 * into eligible class methods. Default is <code>false</code>.
+	 *
+	 * @param flag
+	 *            <code>true</code> if method-entry probes should be inserted
+	 */
+	public void setEntryProbes(final boolean flag) {
+		entryProbes = flag;
+	}
+
 	private byte[] instrument(final byte[] source) {
 		final long classId = CRC64.classId(source);
 		final ClassReader reader = InstrSupport.classReaderFor(source);
@@ -85,9 +100,20 @@ public class Instrumenter {
 		final IProbeArrayStrategy strategy = ProbeArrayStrategyFactory
 				.createFor(classId, reader, accessorGenerator);
 		final int version = InstrSupport.getMajorVersion(reader);
-		final ClassVisitor visitor = new ClassProbesAdapter(
-				new ClassInstrumenter(strategy, writer),
-				InstrSupport.needsFrames(version));
+		final EntryProbePolicy policy = entryProbes ? EntryProbePolicy.CLASSES
+				: EntryProbePolicy.NONE;
+		final ClassVisitor visitor;
+		if (policy.isClassEligible(reader.getAccess())) {
+			final ProbeCounter counter = ProbeCounter.count(reader, policy);
+			visitor = new ClassProbesAdapter(
+					new ClassInstrumenter(strategy, writer),
+					InstrSupport.needsFrames(version), policy,
+					counter.getStandardCount());
+		} else {
+			visitor = new ClassProbesAdapter(
+					new ClassInstrumenter(strategy, writer),
+					InstrSupport.needsFrames(version));
+		}
 		reader.accept(visitor, ClassReader.EXPAND_FRAMES);
 		return writer.toByteArray();
 	}

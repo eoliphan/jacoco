@@ -76,11 +76,13 @@ public class InstrumenterTest {
 			implements IExecutionDataAccessorGenerator {
 
 		long classId;
+		int probeCount;
 
 		public int generateDataAccessor(final long classId,
 				final String classname, final int probeCount,
 				final MethodVisitor mv) {
 			this.classId = classId;
+			this.probeCount = probeCount;
 			InstrSupport.push(mv, probeCount);
 			mv.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_BOOLEAN);
 			return 1;
@@ -142,6 +144,25 @@ public class InstrumenterTest {
 		TargetLoader loader = new TargetLoader();
 		Class<?> clazz = loader.add(InstrumenterTest.class, bytes);
 		assertEquals("org.jacoco.core.instr.InstrumenterTest", clazz.getName());
+	}
+
+	@Test
+	public void testInstrumentEntryProbesDisabledAndEnabled() throws Exception {
+		final byte[] original = TargetLoader
+				.getClassDataAsBytes(SerializationTarget.class);
+
+		final byte[] defaultBytes = instrumenter.instrument(original, "Test");
+		final int standardProbeCount = accessorGenerator.probeCount;
+
+		instrumenter.setEntryProbes(false);
+		final byte[] disabledBytes = instrumenter.instrument(original, "Test");
+		assertArrayEquals(defaultBytes, disabledBytes);
+		assertEquals(standardProbeCount, accessorGenerator.probeCount);
+
+		instrumenter.setEntryProbes(true);
+		instrumenter.instrument(original, "Test");
+		// SerializationTarget has 2 concrete methods (<init> and toString)
+		assertEquals(standardProbeCount + 2, accessorGenerator.probeCount);
 	}
 
 	/**

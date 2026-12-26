@@ -12,21 +12,49 @@
  *******************************************************************************/
 package org.jacoco.core.internal.instr;
 
+import org.jacoco.core.internal.flow.ClassProbesAdapter;
 import org.jacoco.core.internal.flow.ClassProbesVisitor;
+import org.jacoco.core.internal.flow.EntryProbePolicy;
 import org.jacoco.core.internal.flow.MethodProbesVisitor;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 
 /**
  * Internal class to remember the total number of probes required for a class.
  */
-class ProbeCounter extends ClassProbesVisitor {
+public class ProbeCounter extends ClassProbesVisitor {
 
 	private int count;
+	private int standardCount;
+	private int entryCount;
 	private boolean methods;
 
 	ProbeCounter() {
 		count = 0;
+		standardCount = 0;
+		entryCount = 0;
 		methods = false;
+	}
+
+	/**
+	 * Counts standard and tail-appended method-entry probes for the given class
+	 * reader under the supplied entry probe policy.
+	 *
+	 * @param reader
+	 *            reader for the class to inspect
+	 * @param entryProbePolicy
+	 *            policy controlling method-entry probe eligibility
+	 * @return populated probe counter
+	 */
+	public static ProbeCounter count(final ClassReader reader,
+			final EntryProbePolicy entryProbePolicy) {
+		final ProbeCounter counter = new ProbeCounter();
+		final ClassProbesAdapter adapter = new ClassProbesAdapter(counter,
+				false, entryProbePolicy);
+		reader.accept(adapter, 0);
+		counter.standardCount = adapter.getStandardProbeCount();
+		counter.entryCount = adapter.getEntryProbeCount();
+		return counter;
 	}
 
 	@Override
@@ -45,8 +73,32 @@ class ProbeCounter extends ClassProbesVisitor {
 		this.count = count;
 	}
 
-	int getCount() {
+	/**
+	 * Returns the total number of probes required for the class.
+	 *
+	 * @return total probe count
+	 */
+	public int getCount() {
 		return count;
+	}
+
+	/**
+	 * Returns the number of standard probes required for the class.
+	 *
+	 * @return standard probe count
+	 */
+	public int getStandardCount() {
+		return standardCount;
+	}
+
+	/**
+	 * Returns the number of tail-appended method-entry probes required for the
+	 * class.
+	 *
+	 * @return method-entry probe count
+	 */
+	public int getEntryCount() {
+		return entryCount;
 	}
 
 	/**

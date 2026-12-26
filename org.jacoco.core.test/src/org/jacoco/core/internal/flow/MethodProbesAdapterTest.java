@@ -58,6 +58,11 @@ public class MethodProbesAdapterTest implements IProbeIdGenerator {
 		}
 
 		@Override
+		public void visitEntryProbe(int probeId) {
+			rec("visitEntryProbe", Integer.valueOf(probeId));
+		}
+
+		@Override
 		public void visitInsnWithProbe(int opcode, int probeId) {
 			rec("visitInsnWithProbe", Integer.valueOf(opcode),
 					Integer.valueOf(probeId));
@@ -447,6 +452,34 @@ public class MethodProbesAdapterTest implements IProbeIdGenerator {
 		expectedVisitor.visitLabel(handlerEnd);
 		expectedVisitor.visitInsnWithProbe(Opcodes.ATHROW, 1002);
 		expectedVisitor.visitLabel(after);
+	}
+
+	@Test
+	public void testVisitCodeWithoutEntryProbe() {
+		adapter.visitCode();
+		adapter.visitInsn(Opcodes.RETURN);
+
+		expectedVisitor.visitCode();
+		expectedVisitor.visitInsnWithProbe(Opcodes.RETURN, 1000);
+	}
+
+	@Test
+	public void testVisitCodeWithEntryProbe() {
+		final MethodProbesVisitor actualVisitor = new TraceAdapter(actual);
+		final MethodProbesAdapter probesAdapter = new MethodProbesAdapter(
+				actualVisitor, this, 42);
+		final AnalyzerAdapter analyzer = new AnalyzerAdapter("Foo", 0, "doit",
+				"()V", probesAdapter);
+		probesAdapter.setAnalyzer(analyzer);
+
+		analyzer.visitCode();
+		analyzer.visitLabel(label);
+		analyzer.visitInsn(Opcodes.RETURN);
+
+		expectedVisitor.visitCode();
+		expectedVisitor.visitEntryProbe(42);
+		expectedVisitor.visitLabel(label);
+		expectedVisitor.visitInsnWithProbe(Opcodes.RETURN, 1000);
 	}
 
 	// === IProbeIdGenerator ===
