@@ -255,8 +255,8 @@ public class RuntimeDataCollectionOutcomeTest {
 		assertSame(failure, emptyFailure.getFailure());
 		assertTrue(data.getPendingSnapshots().isEmpty());
 
-		// Known loss on a zero-hit collection reports INCOMPLETE, never
-		// COMPLETE.
+		// Known loss and uncertain delivery on a zero-hit collection report
+		// INCOMPLETE and UNKNOWN respectively, never COMPLETE.
 		final ExecutionDataSnapshot zeroSnap = data.captureHitsAndReset(true,
 				UncertaintyScope.INVOCATION);
 		final CollectionOutcome knownLossEmpty = data
@@ -271,6 +271,21 @@ public class RuntimeDataCollectionOutcomeTest {
 		assertEquals(UncertaintyScope.INVOCATION,
 				knownLossEmpty.getAffectedScope());
 		assertNull(knownLossEmpty.getFailure());
+
+		final ExecutionDataSnapshot zeroSnapUncertain = data
+				.captureHitsAndReset(true, UncertaintyScope.INVOCATION);
+		final CollectionOutcome uncertainEmpty = data
+				.recordUncertainDelivery(zeroSnapUncertain.getId());
+		assertFalse(uncertainEmpty.isDelivered());
+		assertFalse(uncertainEmpty.isComplete());
+		assertFalse(uncertainEmpty.hasHits());
+		assertEquals(DeliveryOutcome.FAILED_UNCERTAIN,
+				uncertainEmpty.getDeliveryOutcome());
+		assertEquals(EvidenceCompleteness.UNKNOWN,
+				uncertainEmpty.getCompleteness());
+		assertEquals(UncertaintyScope.INVOCATION,
+				uncertainEmpty.getAffectedScope());
+		assertNull(uncertainEmpty.getFailure());
 	}
 
 	@Test
@@ -448,6 +463,7 @@ public class RuntimeDataCollectionOutcomeTest {
 			throws Exception {
 		final CountDownLatch copiedEntry = new CountDownLatch(1);
 		final CountDownLatch racingWriteDone = new CountDownLatch(1);
+		final AtomicBoolean injectedRace = new AtomicBoolean(false);
 
 		final RuntimeData racingData = new RuntimeData() {
 			@Override
@@ -456,8 +472,10 @@ public class RuntimeDataCollectionOutcomeTest {
 				for (final ExecutionData entry : store.getContents()) {
 					if (entry.hasHits()) {
 						final boolean[] copy = entry.getProbes().clone();
-						copiedEntry.countDown();
-						awaitLatch(racingWriteDone);
+						if (injectedRace.compareAndSet(false, true)) {
+							copiedEntry.countDown();
+							awaitLatch(racingWriteDone);
+						}
 						entry.reset();
 						snapshots.add(new ExecutionData(entry.getId(),
 								entry.getName(), copy));
@@ -538,21 +556,20 @@ public class RuntimeDataCollectionOutcomeTest {
 			throws Exception {
 		final CountDownLatch firstEntryScanned = new CountDownLatch(1);
 		final CountDownLatch postScanWriteDone = new CountDownLatch(1);
+		final AtomicBoolean injectedPostScanWrite = new AtomicBoolean(false);
 		final AtomicReference<ExecutionData> firstScannedEntry = new AtomicReference<ExecutionData>();
 
 		final RuntimeData racingData = new RuntimeData() {
 			@Override
 			List<ExecutionData> collectStoreHitsAndReset() {
 				final List<ExecutionData> snapshots = new ArrayList<ExecutionData>();
-				boolean triggeredPostScanWrite = false;
 				for (final ExecutionData entry : store.getContents()) {
 					if (entry.hasHits()) {
 						final boolean[] copy = entry.getProbes().clone();
 						entry.reset();
 						snapshots.add(new ExecutionData(entry.getId(),
 								entry.getName(), copy));
-						if (!triggeredPostScanWrite) {
-							triggeredPostScanWrite = true;
+						if (injectedPostScanWrite.compareAndSet(false, true)) {
 							firstScannedEntry.set(entry);
 							firstEntryScanned.countDown();
 							awaitLatch(postScanWriteDone);

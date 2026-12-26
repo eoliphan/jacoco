@@ -119,13 +119,13 @@ class RuntimeDataCollectionOutcomeProperties {
 	void runtime_outcomes_agree_with_exported_tia_runtime_itf_traces()
 			throws IOException {
 		verifyAgainstTrace("nominal_quiescent_collect.itf.json", true,
-				DeliveryOutcome.DELIVERED, true);
+				DeliveryOutcome.DELIVERED);
 		verifyAgainstTrace("racing_write_unknown.itf.json", false,
-				DeliveryOutcome.DELIVERED, true);
+				DeliveryOutcome.DELIVERED);
 		verifyAgainstTrace("delivery_known_loss_incomplete.itf.json", true,
-				DeliveryOutcome.FAILED_KNOWN_LOSS, true);
+				DeliveryOutcome.FAILED_KNOWN_LOSS);
 		verifyAgainstTrace("delivery_uncertain_unknown.itf.json", true,
-				DeliveryOutcome.FAILED_UNCERTAIN, true);
+				DeliveryOutcome.FAILED_UNCERTAIN);
 	}
 
 	@Example
@@ -164,8 +164,8 @@ class RuntimeDataCollectionOutcomeProperties {
 	}
 
 	private static void verifyAgainstTrace(final String traceName,
-			final boolean quiescent, final DeliveryOutcome deliveryMode,
-			final boolean includeHitOnClass1Probe1) throws IOException {
+			final boolean quiescent, final DeliveryOutcome deliveryMode)
+			throws IOException {
 		final ItfTrace trace = loadTrace(traceName);
 		final ItfState finalState = trace.state(trace.size() - 1);
 
@@ -173,9 +173,7 @@ class RuntimeDataCollectionOutcomeProperties {
 		data.setSessionId("1");
 		final boolean[] probes1 = data.getExecutionData(Long.valueOf(1L),
 				"Class1", MODEL_PROBES_PER_CLASS).getProbes();
-		if (includeHitOnClass1Probe1) {
-			probes1[0] = true;
-		}
+		probes1[0] = true;
 		if ("nominal_quiescent_collect.itf.json".equals(traceName)) {
 			// Load unhit class 2 matching nominalQuiescentCollectionTest.
 			data.getExecutionData(Long.valueOf(2L), "Class2",
@@ -202,6 +200,8 @@ class RuntimeDataCollectionOutcomeProperties {
 			final CollectionOutcome actual) {
 		final ItfValue.RecordVal lastDelivery = finalState.value("lastDelivery")
 				.asRecord();
+		final long expectedId = lastDelivery.field("id").asLong();
+		final long expectedSessionId = lastDelivery.field("sessionId").asLong();
 		final String expectedOutcomeTag = lastDelivery.field("outcome")
 				.asRecord().field("tag").asString();
 		final String expectedCompletenessTag = lastDelivery
@@ -211,6 +211,9 @@ class RuntimeDataCollectionOutcomeProperties {
 		final Set<String> expectedHits = extractItfHits(
 				lastDelivery.field("hits").asSet());
 
+		assertEquals(expectedId, actual.getSnapshot().getId());
+		assertEquals(Long.toString(expectedSessionId),
+				actual.getSnapshot().getSessionInfo().getId());
 		assertEquals(mapQuintOutcome(expectedOutcomeTag),
 				actual.getDeliveryOutcome());
 		assertEquals(mapQuintCompleteness(expectedCompletenessTag),
