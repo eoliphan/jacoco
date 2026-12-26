@@ -25,6 +25,7 @@ import org.jacoco.core.internal.instr.InstrSupport;
 import org.jacoco.core.runtime.IRuntime;
 import org.jacoco.core.runtime.SystemPropertiesRuntime;
 import org.jacoco.core.test.TargetLoader;
+import org.jacoco.core.test.validation.ValidationTestBase;
 import org.jacoco.core.test.validation.java5.targets.StructuredLockingTarget;
 import org.junit.Test;
 import org.objectweb.asm.Opcodes;
@@ -63,6 +64,7 @@ public class StructuredLockingTest {
 	private void assertStructuredLocking(byte[] source) throws Exception {
 		IRuntime runtime = new SystemPropertiesRuntime();
 		Instrumenter instrumenter = new Instrumenter(runtime);
+		instrumenter.setEntryProbes(ValidationTestBase.isEntryProbesEnabled());
 		byte[] instrumented = instrumenter.instrument(source, "TestTarget");
 
 		ClassNode cn = new ClassNode();

@@ -100,17 +100,6 @@ jobs:
           path: org.jacoco.doc/target/site/jacoco-aggregate/
           if-no-files-found: error
 
-      - name: Run strict bytecode verifier & validation suite
-        run: |
-          ./mvnw -V -B -e test -Ptia-fork \
-            -pl org.jacoco.core.test,org.jacoco.core.test.validation.java5,org.jacoco.core.test.validation.java8,org.jacoco.core.test.validation.java21 -am \
-            -Djacoco.skip=true \
-            -DfailIfNoTests=false \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -Dbytecode.version=${{ matrix.jdk }} \
-            -Djvm.args="-Xverify:all" \
-            -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
-
       - name: Build, validate & test org.jacoco.tia modules (Java 21 tia-fork mode)
         id: tia-tests
         run: |
@@ -122,7 +111,8 @@ jobs:
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.BytecodeVerificationSupportTest.xml \
-            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.InstrumentationFuzzProperties.xml; do
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.InstrumentationFuzzProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.validation.ValidationCorpusVerifierTest.xml; do
             test -s "$report"
             grep -q 'tests="[1-9][0-9]*"' "$report"
             grep -q 'errors="0"' "$report"
@@ -160,6 +150,29 @@ jobs:
           path: org.jacoco.tia.test/target/jqwik-database
           if-no-files-found: ignore
 
+      - name: Run strict bytecode verifier & all discovered validation suites (entry probes off & on)
+        id: validation-corpus
+        run: |
+          set -euo pipefail
+          corpus_dir="org.jacoco.tia.test/target/validation-corpus-jdk${{ matrix.jdk }}"
+          status=0
+          ./scripts/run-validation-corpus.sh \
+            --bytecode-version="${{ matrix.jdk }}" \
+            --out-dir="$corpus_dir" \
+            --skip-verifier-compile || status=$?
+          if [ -s "${corpus_dir}/validation-corpus-summary.md" ]; then
+            cat "${corpus_dir}/validation-corpus-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload validation corpus report (JDK ${{ matrix.jdk }})
+        if: (success() || failure()) && (steps.validation-corpus.outcome == 'success' || steps.validation-corpus.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-corpus-jdk${{ matrix.jdk }}
+          path: org.jacoco.tia.test/target/validation-corpus-jdk${{ matrix.jdk }}/
+          if-no-files-found: error
+
   workflow-lint:
     name: Workflow Lint (actionlint + shellcheck)
     runs-on: ubuntu-latest
@@ -174,6 +187,7 @@ jobs:
           curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
             | tar -xz -C /tmp actionlint
           /tmp/actionlint .github/workflows/tia-ci.yml .github/workflows/upstream-sync-check.yml
+          shellcheck scripts/run-validation-corpus.sh
 
   formal-specs:
     name: Quint Formal Specs
