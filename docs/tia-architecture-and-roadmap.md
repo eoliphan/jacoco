@@ -310,6 +310,12 @@ quint typecheck specs/tia_runtime.qnt
 quint test specs/tia_runtime.qnt
 quint run specs/tia_runtime.qnt --invariant=tiaSoundness --max-samples=10000
 quint verify specs/tia_runtime.qnt --invariant=tiaSoundness --backend=apalache
+
+# 7. PIT mutation testing (bounded TIA or core target; report in org.jacoco.tia.test/target/pit-reports/)
+./mvnw verify -Ptia-fork,pitest -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true
+# Override targetClasses (and optionally targetTests) to mutate a named core or TIA class:
+./mvnw verify -Ptia-fork,pitest -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true \
+  -DtargetClasses=org.jacoco.core.data.ExecutionData
 ```
 
 ---

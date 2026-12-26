@@ -37,6 +37,8 @@
 
     <junit5.version>5.13.4</junit5.version>
     <jqwik.version>1.9.3</jqwik.version>
+    <pitest.version>1.31.1</pitest.version>
+    <pitest-junit5.version>1.2.3</pitest-junit5.version>
   </properties>
 
   <dependencyManagement>
@@ -52,6 +54,10 @@
   </dependencyManagement>
 
   <dependencies>
+    <dependency>
+      <groupId>${project.groupId}</groupId>
+      <artifactId>org.jacoco.core</artifactId>
+    </dependency>
     <dependency>
       <groupId>${project.groupId}</groupId>
       <artifactId>org.jacoco.tia</artifactId>
@@ -109,4 +115,62 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>pitest</id>
+      <properties>
+        <jacoco.skip>true</jacoco.skip>
+        <targetClasses>org.jacoco.tia.ProbeHits</targetClasses>
+        <targetTests>org.jacoco.tia.*Test,org.jacoco.tia.*Properties</targetTests>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-maven</artifactId>
+            <version>${pitest.version}</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-junit5-plugin</artifactId>
+                <version>${pitest-junit5.version}</version>
+              </dependency>
+            </dependencies>
+            <configuration>
+              <crossModule>true</crossModule>
+              <jvmArgs>
+                <param>-Djqwik.database=${project.build.directory}/jqwik-database</param>
+              </jvmArgs>
+              <excludedClasses>
+                <param>*Test</param>
+                <param>*Tests</param>
+                <param>*TestCase</param>
+                <param>*Properties</param>
+              </excludedClasses>
+              <additionalSources>
+                <param>../org.jacoco.tia/src</param>
+                <param>../org.jacoco.core/src</param>
+              </additionalSources>
+              <outputFormats>
+                <param>HTML</param>
+                <param>XML</param>
+              </outputFormats>
+              <timestampedReports>false</timestampedReports>
+              <failWhenNoMutations>true</failWhenNoMutations>
+            </configuration>
+            <executions>
+              <execution>
+                <id>mutation-coverage</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>mutationCoverage</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
