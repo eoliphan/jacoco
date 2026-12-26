@@ -204,6 +204,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.run_heavy) ||
       contains(github.event.pull_request.labels.*.name, 'run-heavy-ci')
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -229,13 +230,61 @@ jobs:
           restore-keys: |
             tia-heavy-${{ matrix.arch }}-
 
-      - name: Run jcstress suite (if present)
+      - name: Run jcstress suite
+        id: jcstress
         run: |
-          if [ -d "org.jacoco.tia.test" ] && grep -q "jcstress" org.jacoco.tia.test/pom.xml; then
-            ./mvnw -V -B -e test-compile -pl org.jacoco.tia.test -am -Pjcstress -Djacoco.skip=true
-          else
-            echo "jcstress suite not configured yet — skipping."
+          set -euo pipefail
+          rm -rf org.jacoco.tia.test/target/jcstress-results
+          ./mvnw -V -B -e verify -Ptia-fork,jcstress \
+            -pl org.jacoco.tia.test -am \
+            -Djacoco.skip=true \
+            -Dmaven.javadoc.skip=true | tee /tmp/jcstress.log
+          if grep -Fq 'The requested profile "jcstress" could not be activated' /tmp/jcstress.log; then
+            echo "ERROR: jcstress profile was not activated." >&2
+            exit 1
           fi
+          if grep -Fq 'FATAL: No matching tests.' /tmp/jcstress.log; then
+            echo "ERROR: jcstress matched zero tests." >&2
+            exit 1
+          fi
+          if grep -Fq 'FATAL: No JVM configurations to run with.' /tmp/jcstress.log; then
+            echo "ERROR: jcstress found no JVM configurations." >&2
+            exit 1
+          fi
+          results_dir="org.jacoco.tia.test/target/jcstress-results"
+          index="${results_dir}/index.html"
+          smoke_report="${results_dir}/org.jacoco.tia.jcstress.VolatilePublicationSmokeStress.html"
+          test -s "$index"
+          test -s "$smoke_report"
+          pass_rate="$( (grep -oE 'Overall pass rate:</b> [0-9]+/[0-9]+' "$index" || true) | sed 's|Overall pass rate:</b> ||' | head -n 1 )"
+          if [ -z "$pass_rate" ]; then
+            echo "ERROR: jcstress report is missing Overall pass rate." >&2
+            exit 1
+          fi
+          passed="${pass_rate%%/*}"
+          total="${pass_rate##*/}"
+          if [ "$total" -lt 1 ] || [ "$passed" -ne "$total" ]; then
+            echo "ERROR: jcstress report shows incomplete pass rate: ${pass_rate}" >&2
+            exit 1
+          fi
+          if ! grep -Fq 'org.jacoco.tia.jcstress.VolatilePublicationSmokeStress' "$index"; then
+            echo "ERROR: jcstress report does not list VolatilePublicationSmokeStress." >&2
+            exit 1
+          fi
+          {
+            echo "### jcstress concurrency suite (${{ matrix.arch }})"
+            echo "- Mode: \`quick\`"
+            echo "- Smoke case: \`org.jacoco.tia.jcstress.VolatilePublicationSmokeStress\`"
+            echo "- Overall pass rate: \`${pass_rate}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload jcstress outcomes
+        if: (success() || failure()) && (steps.jcstress.outcome == 'success' || steps.jcstress.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: jcstress-outcomes-${{ matrix.arch }}
+          path: org.jacoco.tia.test/target/jcstress-results/
+          if-no-files-found: error
 
       - name: Run PIT mutation testing on x86_64
         if: matrix.arch == 'x86_64'

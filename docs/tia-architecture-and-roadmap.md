@@ -316,6 +316,12 @@ quint verify specs/tia_runtime.qnt --invariant=tiaSoundness --backend=apalache
 # Override targetClasses (and optionally targetTests) to mutate a named core or TIA class:
 ./mvnw verify -Ptia-fork,pitest -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true \
   -DtargetClasses=org.jacoco.core.data.ExecutionData
+
+# 8. OpenJDK jcstress concurrency suite (outcomes in org.jacoco.tia.test/target/jcstress-results/)
+./mvnw verify -Ptia-fork,jcstress -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true
+# Override preset mode or test regex (e.g. default/tough mode or a single stress class):
+./mvnw verify -Ptia-fork,jcstress -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true \
+  -Djcstress.mode=default -Djcstress.test=VolatilePublicationSmokeStress
 ```
 
 ---

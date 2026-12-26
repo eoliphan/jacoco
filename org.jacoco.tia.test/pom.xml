@@ -37,6 +37,7 @@
 
     <junit5.version>5.13.4</junit5.version>
     <jqwik.version>1.9.3</jqwik.version>
+    <jcstress.version>0.16</jcstress.version>
     <pitest.version>1.31.1</pitest.version>
     <pitest-junit5.version>1.2.3</pitest-junit5.version>
   </properties>
@@ -72,6 +73,11 @@
       <artifactId>jqwik</artifactId>
       <version>${jqwik.version}</version>
     </dependency>
+    <dependency>
+      <groupId>org.openjdk.jcstress</groupId>
+      <artifactId>jcstress-core</artifactId>
+      <version>${jcstress.version}</version>
+    </dependency>
   </dependencies>
 
   <build>
@@ -83,6 +89,9 @@
         <artifactId>maven-compiler-plugin</artifactId>
         <configuration>
           <release>21</release>
+          <annotationProcessors>
+            <annotationProcessor>org.openjdk.jcstress.infra.processors.JCStressTestProcessor</annotationProcessor>
+          </annotationProcessors>
         </configuration>
       </plugin>
       <plugin>
@@ -118,6 +127,116 @@
 
   <profiles>
     <profile>
+      <id>jcstress</id>
+      <properties>
+        <jacoco.skip>true</jacoco.skip>
+        <jcstress.mode>quick</jcstress.mode>
+        <jcstress.test>.*</jcstress.test>
+        <jcstress.results.dir>${project.build.directory}/jcstress-results</jcstress.results.dir>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-shade-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>jcstress-uberjar</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>shade</goal>
+                </goals>
+                <configuration>
+                  <outputFile>${project.build.directory}/jcstress.jar</outputFile>
+                  <transformers>
+                    <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                      <mainClass>org.openjdk.jcstress.Main</mainClass>
+                    </transformer>
+                    <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
+                      <resource>META-INF/TestList</resource>
+                    </transformer>
+                  </transformers>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-antrun-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>prepare-jcstress-results</id>
+                <phase>pre-integration-test</phase>
+                <goals>
+                  <goal>run</goal>
+                </goals>
+                <configuration>
+                  <target>
+                    <delete dir="${jcstress.results.dir}"/>
+                    <mkdir dir="${jcstress.results.dir}"/>
+                  </target>
+                </configuration>
+              </execution>
+              <execution>
+                <id>verify-jcstress-results</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>run</goal>
+                </goals>
+                <configuration>
+                  <target>
+                    <fail message="jcstress report missing at ${jcstress.results.dir}/index.html (missing suite or zero matching tests)">
+                      <condition>
+                        <not>
+                          <available file="${jcstress.results.dir}/index.html" type="file"/>
+                        </not>
+                      </condition>
+                    </fail>
+                    <loadfile property="jcstress.index.html" srcFile="${jcstress.results.dir}/index.html" encoding="UTF-8"/>
+                    <fail message="jcstress report at ${jcstress.results.dir}/index.html does not record any executed tests">
+                      <condition>
+                        <not>
+                          <matches string="${jcstress.index.html}" pattern="Overall pass rate:&lt;/b&gt; [1-9][0-9]*/[1-9][0-9]*" multiline="true"/>
+                        </not>
+                      </condition>
+                    </fail>
+                  </target>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>run-jcstress</id>
+                <phase>integration-test</phase>
+                <goals>
+                  <goal>exec</goal>
+                </goals>
+                <configuration>
+                  <executable>${java.home}/bin/java</executable>
+                  <workingDirectory>${jcstress.results.dir}</workingDirectory>
+                  <arguments>
+                    <argument>-jar</argument>
+                    <argument>${project.build.directory}/jcstress.jar</argument>
+                    <argument>-v</argument>
+                    <argument>-m</argument>
+                    <argument>${jcstress.mode}</argument>
+                    <argument>-t</argument>
+                    <argument>${jcstress.test}</argument>
+                    <argument>-r</argument>
+                    <argument>${jcstress.results.dir}</argument>
+                  </arguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
       <id>pitest</id>
       <properties>
         <jacoco.skip>true</jacoco.skip>
@@ -147,6 +266,9 @@
                 <param>*Tests</param>
                 <param>*TestCase</param>
                 <param>*Properties</param>
+                <param>org.jacoco.tia.jcstress.*</param>
+                <param>*_jcstress</param>
+                <param>*_jcstress_*</param>
               </excludedClasses>
               <additionalSources>
                 <param>../org.jacoco.tia/src</param>
