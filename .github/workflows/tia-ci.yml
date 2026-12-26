@@ -112,6 +112,7 @@ jobs:
             -Dtest=FramesTest,ExceptionsTest,ConstructorsTest,ControlStructureBeforeSuperConstructorTest,ExplicitInitialFrameTest,SafetySlotTest,ClassFileVersionsTest,ResizeInstructionsTest
 
       - name: Build, validate & test org.jacoco.tia modules (Java 21 tia-fork mode)
+        id: tia-tests
         run: |
           set -euo pipefail
           ./mvnw -V -B -e clean verify -Ptia-fork \
@@ -119,7 +120,9 @@ jobs:
             -Djacoco.skip=true
           for report in \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
-            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml; do
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.BytecodeVerificationSupportTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.InstrumentationFuzzProperties.xml; do
             test -s "$report"
             grep -q 'tests="[1-9][0-9]*"' "$report"
             grep -q 'errors="0"' "$report"
@@ -129,7 +132,8 @@ jobs:
           for class_file in \
             org.jacoco.tia/target/classes/org/jacoco/tia/ProbeHits.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsTest.class \
-            org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsProperties.class; do
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsProperties.class \
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/fuzz/InstrumentationFuzzProperties.class; do
             javap_out="$(javap -v "$class_file")"
             grep -Fq "major version: 65" <<< "$javap_out"
           done
@@ -141,11 +145,20 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload TIA Surefire test reports
+        if: (success() || failure()) && (steps.tia-tests.outcome == 'success' || steps.tia-tests.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: tia-surefire-reports-jdk${{ matrix.jdk }}
           path: org.jacoco.tia.test/target/surefire-reports/
           if-no-files-found: error
+
+      - name: Upload TIA failing jqwik seeds
+        if: failure() && steps.tia-tests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tia-jqwik-database-jdk${{ matrix.jdk }}
+          path: org.jacoco.tia.test/target/jqwik-database
+          if-no-files-found: ignore
 
   workflow-lint:
     name: Workflow Lint (actionlint + shellcheck)
