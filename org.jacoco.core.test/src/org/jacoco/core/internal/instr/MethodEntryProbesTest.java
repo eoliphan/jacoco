@@ -80,7 +80,7 @@ import org.objectweb.asm.util.TraceClassVisitor;
 
 /**
  * End-to-end and structural tests for tail-appended method-entry probes
- * (<code>entryprobes=true</code>) in classes.
+ * (<code>entryprobes=true</code>) in classes and interfaces.
  */
 public class MethodEntryProbesTest {
 
@@ -197,6 +197,107 @@ public class MethodEntryProbesTest {
 
 	}
 
+	/**
+	 * Fixture compiled by javac covering proven-safe straight-line constant and
+	 * void returns alongside getters, setters, parameter returns, class
+	 * literals, synchronized methods, branching methods, and throwing methods.
+	 */
+	public static class SelectiveEligibilityTarget {
+
+		private int value;
+		private static int staticValue;
+
+		// Proven-safe straight-line returns (skipped)
+
+		public static void emptyVoid() {
+		}
+
+		public static void ignoreArg(final String s) {
+		}
+
+		public static Object returnNull() {
+			return null;
+		}
+
+		public static boolean returnTrue() {
+			return true;
+		}
+
+		public static int returnSmallInt() {
+			return 42;
+		}
+
+		public static int returnLargeInt() {
+			return 100000;
+		}
+
+		public static long returnLong() {
+			return 99L;
+		}
+
+		public static float returnFloat() {
+			return 3.5f;
+		}
+
+		public static double returnDouble() {
+			return 2.5d;
+		}
+
+		public static String returnString() {
+			return "constant";
+		}
+
+		// Getters, setters, and uncertain methods (keep entry probe)
+
+		public int getValue() {
+			return value;
+		}
+
+		public void setValue(final int value) {
+			this.value = value;
+		}
+
+		public static int getStaticValue() {
+			return staticValue;
+		}
+
+		public static void setStaticValue(final int value) {
+			staticValue = value;
+		}
+
+		public static int returnParam(final int x) {
+			return x;
+		}
+
+		public Object returnThis() {
+			return this;
+		}
+
+		public static Class<?> returnClassLiteral() {
+			return String.class;
+		}
+
+		public static synchronized void syncEmpty() {
+		}
+
+		public static synchronized int syncConst() {
+			return 1;
+		}
+
+		public static int branchConst(final boolean flag) {
+			return flag ? 1 : 2;
+		}
+
+		public static void throwNull() {
+			throw null;
+		}
+
+		public static int implicitNpe(final String s) {
+			return s.length();
+		}
+
+	}
+
 	// === Acceptance criteria tests ===
 
 	@Test
@@ -249,12 +350,12 @@ public class MethodEntryProbesTest {
 		// Pre-count with the same policy must match instrumentation counts.
 		final ProbeCounter counter = ProbeCounter.count(
 				InstrSupport.classReaderFor(original),
-				EntryProbePolicy.CLASSES);
+				EntryProbePolicy.SELECTIVE);
 		assertEquals(stdGen.probeCount, counter.getStandardCount());
-		// Concrete methods: <init>, concreteA, concreteB, concreteC (4 total;
-		// abstractM and nativeM skipped between them).
-		assertEquals(4, counter.getEntryCount());
-		assertEquals(stdGen.probeCount + 4, counter.getCount());
+		// Eligible non-trivial methods: <init>, concreteA, concreteC (3 total;
+		// abstractM, nativeM, and proven-safe constant concreteB are skipped).
+		assertEquals(3, counter.getEntryCount());
+		assertEquals(stdGen.probeCount + 3, counter.getCount());
 		assertEquals(counter.getCount(), extGen.probeCount);
 
 		final Map<String, List<Integer>> stdWrites = extractProbeWrites(
@@ -282,6 +383,10 @@ public class MethodEntryProbesTest {
 				assertTrue("No entry probe expected for " + methodKey,
 						extIds.isEmpty());
 				assertFalse(analysisEntryIds.containsKey(methodKey));
+			} else if (methodKey.startsWith("concreteB")) {
+				// Proven-safe constant return keeps standard ID, no entry probe
+				assertEquals(stdIds, extIds);
+				assertFalse(analysisEntryIds.containsKey(methodKey));
 			} else {
 				final int expectedEntryId = counter.getStandardCount()
 						+ expectedEntryIndex++;
@@ -292,7 +397,7 @@ public class MethodEntryProbesTest {
 						analysisEntryIds.get(methodKey));
 			}
 		}
-		assertEquals(4, expectedEntryIndex);
+		assertEquals(3, expectedEntryIndex);
 	}
 
 	@Test
@@ -322,15 +427,16 @@ public class MethodEntryProbesTest {
 
 		final ProbeCounter counter = ProbeCounter.count(
 				InstrSupport.classReaderFor(original),
-				EntryProbePolicy.CLASSES);
+				EntryProbePolicy.SELECTIVE);
 
 		int entryOffset = 0;
 		for (int i = 0; i < stdClass.methods.size(); i++) {
 			final MethodNode stdMethod = stdClass.methods.get(i);
 			final MethodNode extMethod = extClass.methods.get(i);
 			if (InstrSupport.INITMETHOD_NAME.equals(extMethod.name)
-					|| (extMethod.access & (Opcodes.ACC_ABSTRACT
-							| Opcodes.ACC_NATIVE)) != 0) {
+					|| (extMethod.access
+							& (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0
+					|| "concreteB".equals(extMethod.name)) {
 				continue;
 			}
 			// No new jump or frame instructions added by the entry probe.
@@ -390,7 +496,7 @@ public class MethodEntryProbesTest {
 			assertTrue("Expected original label right after entry probe in "
 					+ extMethod.name, cursor instanceof LabelNode);
 		}
-		assertEquals(4, entryOffset);
+		assertEquals(3, entryOffset);
 	}
 
 	@Test
@@ -414,7 +520,7 @@ public class MethodEntryProbesTest {
 		final long classId = CRC64.classId(original);
 		final ProbeCounter counter = ProbeCounter.count(
 				InstrSupport.classReaderFor(original),
-				EntryProbePolicy.CLASSES);
+				EntryProbePolicy.SELECTIVE);
 		final Map<String, Integer> entryIds = collectEntryIdsWithUnconditionalVisitCode(
 				original, counter.getStandardCount());
 
@@ -557,7 +663,7 @@ public class MethodEntryProbesTest {
 		final long shapesId = CRC64.classId(shapesOriginal);
 		final ProbeCounter shapesCounter = ProbeCounter.count(
 				InstrSupport.classReaderFor(shapesOriginal),
-				EntryProbePolicy.CLASSES);
+				EntryProbePolicy.SELECTIVE);
 		final Map<String, Integer> shapesEntryIds = collectEntryIdsWithUnconditionalVisitCode(
 				shapesOriginal, shapesCounter.getStandardCount());
 
@@ -691,7 +797,7 @@ public class MethodEntryProbesTest {
 			final long clinitId = CRC64.classId(clinitOriginal);
 			final ProbeCounter clinitCounter = ProbeCounter.count(
 					InstrSupport.classReaderFor(clinitOriginal),
-					EntryProbePolicy.CLASSES);
+					EntryProbePolicy.SELECTIVE);
 			final Map<String, Integer> clinitEntryIds = collectEntryIdsWithUnconditionalVisitCode(
 					clinitOriginal, clinitCounter.getStandardCount());
 
@@ -826,39 +932,465 @@ public class MethodEntryProbesTest {
 	}
 
 	@Test
-	public void interfaces_should_keep_standard_layout_when_entry_probes_enabled()
+	public void java8_and_java11_interfaces_with_code_should_record_entry_hits_and_use_final_probe_count()
 			throws Exception {
-		final byte[][] interfaces = new byte[][] {
-				buildInterface(Opcodes.V1_8, PKG + "ItfV8Full", true, true),
-				buildInterface(Opcodes.V1_8, PKG + "ItfV8NoClinit", false,
-						true),
+		verifyFullInterfaceEntryProbes(Opcodes.V1_8, PKG + "FullItfV8");
+		verifyFullInterfaceEntryProbes(Opcodes.V11, PKG + "FullItfV11");
+	}
+
+	private void verifyFullInterfaceEntryProbes(final int version,
+			final String vmName) throws Exception {
+		final byte[] original = buildRichInterface(version, vmName, true, true,
+				false);
+		final byte[] implBytes = buildInterfaceImpl(version, vmName + "Impl",
+				vmName);
+
+		// Verify counting matches instrumentation and every generated accessor
+		// uses the final probe count (N_std + M_entry).
+		final RecordingAccessorGenerator stdGen = new RecordingAccessorGenerator();
+		final Instrumenter stdInstrGen = new Instrumenter(stdGen);
+		final byte[] stdBytes = stdInstrGen.instrument(original, vmName);
+
+		final RecordingAccessorGenerator extGen = new RecordingAccessorGenerator();
+		final Instrumenter extInstrGen = new Instrumenter(extGen);
+		extInstrGen.setEntryProbes(true);
+		final byte[] extBytes = extInstrGen.instrument(original, vmName);
+
+		verifyBytecode(extBytes);
+		assertFramesMatchComputed(extBytes);
+
+		final ProbeCounter counter = ProbeCounter.count(
+				InstrSupport.classReaderFor(original),
+				EntryProbePolicy.SELECTIVE);
+		// Standard methods with code: <clinit>, defaultFail, staticFail,
+		// safeDefault, safeStatic (5 standard probes).
+		// Eligible for entry probes: <clinit>, defaultFail, staticFail (3).
+		// Skipped: abs (abstract), safeDefault (constant), safeStatic (void).
+		assertEquals(5, counter.getStandardCount());
+		assertEquals(3, counter.getEntryCount());
+		assertEquals(8, counter.getCount());
+		assertEquals(stdGen.probeCount, counter.getStandardCount());
+		assertFalse(extGen.allProbeCounts.isEmpty());
+		for (final Integer count : extGen.allProbeCounts) {
+			assertEquals(Integer.valueOf(counter.getCount()), count);
+		}
+
+		// Verify standard Probe IDs are preserved and tail IDs are appended.
+		final Map<String, List<Integer>> stdWrites = extractProbeWrites(
+				stdBytes);
+		final Map<String, List<Integer>> extWrites = extractProbeWrites(
+				extBytes);
+		assertEquals(stdWrites.keySet(), extWrites.keySet());
+		assertTrue(extWrites.get("abs()V").isEmpty());
+		assertEquals(stdWrites.get("safeDefault()I"),
+				extWrites.get("safeDefault()I"));
+		assertEquals(stdWrites.get("safeStatic()V"),
+				extWrites.get("safeStatic()V"));
+
+		final List<Integer> clinitWrites = extWrites.get("<clinit>()V");
+		assertEquals(2, clinitWrites.size());
+		assertEquals(Integer.valueOf(5), clinitWrites.get(0));
+		assertEquals(stdWrites.get("<clinit>()V"), clinitWrites.subList(1, 2));
+
+		final List<Integer> defaultWrites = extWrites
+				.get("defaultFail(Ljava/lang/String;)I");
+		assertEquals(2, defaultWrites.size());
+		assertEquals(Integer.valueOf(6), defaultWrites.get(0));
+		assertEquals(stdWrites.get("defaultFail(Ljava/lang/String;)I"),
+				defaultWrites.subList(1, 2));
+
+		final List<Integer> staticWrites = extWrites.get("staticFail(I)I");
+		assertEquals(2, staticWrites.size());
+		assertEquals(Integer.valueOf(7), staticWrites.get(0));
+		assertEquals(stdWrites.get("staticFail(I)I"),
+				staticWrites.subList(1, 2));
+
+		// End-to-end execution: disabled vs enabled stock Analyzer parity and
+		// entry hits recorded on failing default/static methods.
+		final ExecutionDataStore disabledStore = runInterfaceWorkload(original,
+				implBytes, vmName, false);
+		final ExecutionDataStore enabledStore = runInterfaceWorkload(original,
+				implBytes, vmName, true);
+
+		final ExecutionData execData = enabledStore
+				.get(CRC64.classId(original));
+		assertNotNull(execData);
+		final boolean[] probes = execData.getProbes();
+		assertEquals(8, probes.length);
+		// <clinit> ran normally -> both std and entry hit
+		assertTrue(probes[stdWrites.get("<clinit>()V").get(0).intValue()]);
+		assertTrue(probes[5]);
+		// defaultFail threw NPE -> std unhit, entry hit
+		assertFalse(probes[stdWrites.get("defaultFail(Ljava/lang/String;)I")
+				.get(0).intValue()]);
+		assertTrue(probes[6]);
+		// staticFail threw ArithmeticException -> std unhit, entry hit
+		assertFalse(probes[stdWrites.get("staticFail(I)I").get(0).intValue()]);
+		assertTrue(probes[7]);
+		// safeDefault and safeStatic ran -> standard probes hit (no entry
+		// probe needed)
+		assertTrue(probes[stdWrites.get("safeDefault()I").get(0).intValue()]);
+		assertTrue(probes[stdWrites.get("safeStatic()V").get(0).intValue()]);
+
+		// Stock per-element coverage must be identical.
+		final IClassCoverage disabledCov = analyzeSingle(original,
+				disabledStore);
+		final IClassCoverage enabledCov = analyzeSingle(original, enabledStore);
+		assertClassCoverageEqual(disabledCov, enabledCov);
+	}
+
+	private ExecutionDataStore runInterfaceWorkload(final byte[] itfOriginal,
+			final byte[] implBytes, final String itfVmName,
+			final boolean entryProbes) throws Exception {
+		final RuntimeData data = new RuntimeData();
+		final IRuntime runtime = new SystemPropertiesRuntime();
+		runtime.startup(data);
+		try {
+			final Instrumenter instr = new Instrumenter(runtime);
+			instr.setEntryProbes(entryProbes);
+			final byte[] itfInstr = instr.instrument(itfOriginal, itfVmName);
+			verifyBytecode(itfInstr);
+
+			final TargetLoader loader = new TargetLoader();
+			final Class<?> itfClass = loader.add(itfVmName.replace('/', '.'),
+					itfInstr);
+			final Class<?> implClass = loader
+					.add((itfVmName + "Impl").replace('/', '.'), implBytes);
+			final Object impl = implClass.getDeclaredConstructor()
+					.newInstance();
+
+			// Invoke failing default method
+			try {
+				itfClass.getMethod("defaultFail", String.class).invoke(impl,
+						new Object[] { null });
+				fail("Expected NullPointerException");
+			} catch (final InvocationTargetException e) {
+				assertTrue(e.getCause() instanceof NullPointerException);
+			}
+			// Invoke failing static method
+			try {
+				itfClass.getMethod("staticFail", Integer.TYPE).invoke(null,
+						Integer.valueOf(0));
+				fail("Expected ArithmeticException");
+			} catch (final InvocationTargetException e) {
+				assertTrue(e.getCause() instanceof ArithmeticException);
+			}
+			// Invoke proven-safe default and static methods
+			assertEquals(Integer.valueOf(42),
+					itfClass.getMethod("safeDefault").invoke(impl));
+			itfClass.getMethod("safeStatic").invoke(null);
+
+			return collectViaExecRoundTrip(data);
+		} finally {
+			runtime.shutdown();
+		}
+	}
+
+	@Test
+	public void java8_and_java11_interfaces_without_clinit_and_clinit_only_interfaces_should_record_entry_hits()
+			throws Exception {
+		for (final int version : new int[] { Opcodes.V1_8, Opcodes.V11 }) {
+			final String suffix = version == Opcodes.V1_8 ? "V8" : "V11";
+
+			// 1. Interface with default/static methods and NO original <clinit>
+			final String noClinitName = PKG + "NoClinitItf" + suffix;
+			final byte[] noClinitBytes = buildRichInterface(version,
+					noClinitName, false, true, false);
+			final byte[] implBytes = buildInterfaceImpl(version,
+					noClinitName + "Impl", noClinitName);
+
+			final RecordingAccessorGenerator gen = new RecordingAccessorGenerator();
+			final Instrumenter checkInstr = new Instrumenter(gen);
+			checkInstr.setEntryProbes(true);
+			final byte[] instrumented = checkInstr.instrument(noClinitBytes,
+					noClinitName);
+			verifyBytecode(instrumented);
+			// 4 std (defaultFail, staticFail, safeDefault, safeStatic) + 2
+			// entry (defaultFail, staticFail) = 6
+			assertFalse(gen.allProbeCounts.isEmpty());
+			for (final Integer c : gen.allProbeCounts) {
+				assertEquals(Integer.valueOf(6), c);
+			}
+
+			final ExecutionDataStore disabledStore = runInterfaceWorkload(
+					noClinitBytes, implBytes, noClinitName, false);
+			final ExecutionDataStore enabledStore = runInterfaceWorkload(
+					noClinitBytes, implBytes, noClinitName, true);
+			final ExecutionData execData = enabledStore
+					.get(CRC64.classId(noClinitBytes));
+			assertNotNull(execData);
+			assertEquals(6, execData.getProbes().length);
+			assertFalse(execData.getProbes()[0]);
+			assertFalse(execData.getProbes()[1]);
+			assertTrue(execData.getProbes()[2]);
+			assertTrue(execData.getProbes()[3]);
+			assertTrue(execData.getProbes()[4]);
+			assertTrue(execData.getProbes()[5]);
+			assertClassCoverageEqual(
+					analyzeSingle(noClinitBytes, disabledStore),
+					analyzeSingle(noClinitBytes, enabledStore));
+
+			// 2. Interface with ONLY failing <clinit> and abstract method
+			// (uses LocalProbeArrayStrategy with final count = 2)
+			final String clinitOnlyName = PKG + "ClinitOnlyItf" + suffix;
+			final byte[] clinitOnlyBytes = buildRichInterface(version,
+					clinitOnlyName, true, false, true);
+			final RecordingAccessorGenerator clinitGen = new RecordingAccessorGenerator();
+			final Instrumenter clinitCheckInstr = new Instrumenter(clinitGen);
+			clinitCheckInstr.setEntryProbes(true);
+			final byte[] clinitOnlyInstr = clinitCheckInstr
+					.instrument(clinitOnlyBytes, clinitOnlyName);
+			verifyBytecode(clinitOnlyInstr);
+			assertEquals(Arrays.asList(Integer.valueOf(2)),
+					clinitGen.allProbeCounts);
+
+			final RuntimeData data = new RuntimeData();
+			final IRuntime runtime = new SystemPropertiesRuntime();
+			runtime.startup(data);
+			try {
+				final Instrumenter rtInstr = new Instrumenter(runtime);
+				rtInstr.setEntryProbes(true);
+				final byte[] rtBytes = rtInstr.instrument(clinitOnlyBytes,
+						clinitOnlyName);
+				final Class<?> itfClass = new TargetLoader()
+						.add(clinitOnlyName.replace('/', '.'), rtBytes);
+				try {
+					itfClass.getField("FLAG").get(null);
+					fail("Expected ExceptionInInitializerError");
+				} catch (final ExceptionInInitializerError e) {
+					assertTrue(e.getCause() instanceof ArithmeticException);
+				}
+				final ExecutionDataStore store = collectViaExecRoundTrip(data);
+				final ExecutionData clinitExec = store
+						.get(CRC64.classId(clinitOnlyBytes));
+				assertNotNull(clinitExec);
+				assertEquals(2, clinitExec.getProbes().length);
+				assertFalse(clinitExec.getProbes()[0]);
+				assertTrue(clinitExec.getProbes()[1]);
+				final IClassCoverage cov = analyzeSingle(clinitOnlyBytes,
+						store);
+				assertEquals(0, cov.getMethodCounter().getCoveredCount());
+			} finally {
+				runtime.shutdown();
+			}
+		}
+	}
+
+	@Test
+	public void abstract_only_interfaces_should_get_no_probes()
+			throws Exception {
+		final byte[][] abstractInterfaces = new byte[][] {
 				buildInterface(Opcodes.V1_8, PKG + "ItfV8AbstractOnly", false,
 						false),
-				buildInterface(Opcodes.V11, PKG + "ItfV11Full", true, true),
-				buildInterface(Opcodes.V11, PKG + "ItfV11NoClinit", false,
-						true),
 				buildInterface(Opcodes.V11, PKG + "ItfV11AbstractOnly", false,
 						false) };
 
-		for (final byte[] original : interfaces) {
+		for (final byte[] original : abstractInterfaces) {
 			final ProbeCounter stdCounter = ProbeCounter.count(
 					InstrSupport.classReaderFor(original),
 					EntryProbePolicy.NONE);
 			final ProbeCounter extCounter = ProbeCounter.count(
 					InstrSupport.classReaderFor(original),
-					EntryProbePolicy.CLASSES);
-			assertEquals(stdCounter.getCount(), extCounter.getCount());
+					EntryProbePolicy.SELECTIVE);
+			assertEquals(0, stdCounter.getCount());
+			assertEquals(0, extCounter.getStandardCount());
 			assertEquals(0, extCounter.getEntryCount());
+			assertEquals(0, extCounter.getCount());
 
-			final IRuntime rt = new SystemPropertiesRuntime();
-			final Instrumenter stdInstr = new Instrumenter(rt);
-			final byte[] stdBytes = stdInstr.instrument(original, "Itf");
+			final RecordingAccessorGenerator stdGen = new RecordingAccessorGenerator();
+			final Instrumenter stdInstr = new Instrumenter(stdGen);
+			final byte[] stdBytes = stdInstr.instrument(original, "AbsItf");
 
-			final Instrumenter extInstr = new Instrumenter(rt);
+			final RecordingAccessorGenerator extGen = new RecordingAccessorGenerator();
+			final Instrumenter extInstr = new Instrumenter(extGen);
 			extInstr.setEntryProbes(true);
-			final byte[] extBytes = extInstr.instrument(original, "Itf");
+			final byte[] extBytes = extInstr.instrument(original, "AbsItf");
 
 			assertArrayEquals(stdBytes, extBytes);
+			assertTrue(stdGen.allProbeCounts.isEmpty());
+			assertTrue(extGen.allProbeCounts.isEmpty());
+		}
+	}
+
+	@Test
+	public void selective_skipping_should_skip_only_proven_safe_returns_and_keep_getters_setters_and_uncertain_methods()
+			throws Exception {
+		final byte[] compiled = TargetLoader
+				.getClassDataAsBytes(SelectiveEligibilityTarget.class);
+		final byte[][] variants = new byte[][] {
+				withClassVersion(compiled, Opcodes.V1_8),
+				withClassVersion(compiled, Opcodes.V11),
+				stripDebugInfo(compiled) };
+
+		final List<String> expectedSkipped = Arrays.asList("emptyVoid()V",
+				"ignoreArg(Ljava/lang/String;)V",
+				"returnNull()Ljava/lang/Object;", "returnTrue()Z",
+				"returnSmallInt()I", "returnLargeInt()I", "returnLong()J",
+				"returnFloat()F", "returnDouble()D",
+				"returnString()Ljava/lang/String;");
+		final List<String> expectedKept = Arrays.asList("<init>()V",
+				"getValue()I", "setValue(I)V", "getStaticValue()I",
+				"setStaticValue(I)V", "returnParam(I)I",
+				"returnThis()Ljava/lang/Object;",
+				"returnClassLiteral()Ljava/lang/Class;", "syncEmpty()V",
+				"syncConst()I", "branchConst(Z)I", "throwNull()V",
+				"implicitNpe(Ljava/lang/String;)I");
+
+		for (final byte[] variant : variants) {
+			final RecordingAccessorGenerator stdGen = new RecordingAccessorGenerator();
+			final Instrumenter stdInstr = new Instrumenter(stdGen);
+			final byte[] stdBytes = stdInstr.instrument(variant,
+					"SelectiveEligibilityTarget");
+
+			final RecordingAccessorGenerator extGen = new RecordingAccessorGenerator();
+			final Instrumenter extInstr = new Instrumenter(extGen);
+			extInstr.setEntryProbes(true);
+			final byte[] extBytes = extInstr.instrument(variant,
+					"SelectiveEligibilityTarget");
+			verifyBytecode(extBytes);
+
+			final ProbeCounter counter = ProbeCounter.count(
+					InstrSupport.classReaderFor(variant),
+					EntryProbePolicy.SELECTIVE);
+			assertEquals(stdGen.probeCount, counter.getStandardCount());
+			assertEquals(expectedKept.size(), counter.getEntryCount());
+			assertEquals(counter.getCount(), extGen.probeCount);
+
+			final Map<String, List<Integer>> stdWrites = extractProbeWrites(
+					stdBytes);
+			final Map<String, List<Integer>> extWrites = extractProbeWrites(
+					extBytes);
+			assertEquals(stdWrites.keySet(), extWrites.keySet());
+
+			int nextEntryId = counter.getStandardCount();
+			for (final Map.Entry<String, List<Integer>> entry : stdWrites
+					.entrySet()) {
+				final String key = entry.getKey();
+				final List<Integer> stdIds = entry.getValue();
+				final List<Integer> extIds = extWrites.get(key);
+				if (expectedSkipped.contains(key)) {
+					assertEquals(
+							"Proven-safe method should have no entry probe: "
+									+ key,
+							stdIds, extIds);
+				} else if (expectedKept.contains(key)) {
+					assertEquals(
+							"Non-trivial/getter/setter/uncertain method must keep entry probe: "
+									+ key,
+							stdIds.size() + 1, extIds.size());
+					assertEquals(Integer.valueOf(nextEntryId++), extIds.get(0));
+					assertEquals(stdIds, extIds.subList(1, extIds.size()));
+				} else {
+					fail("Unexpected method in SelectiveEligibilityTarget: "
+							+ key);
+				}
+			}
+			assertEquals(counter.getCount(), nextEntryId);
+		}
+
+		// End-to-end execution: proven-safe methods still hit their standard
+		// probes, throwing method records entry-only hit, and stock Analyzer
+		// coverage matches disabled mode.
+		final ExecutionDataStore disabledStore = runSelectiveTargetWorkload(
+				compiled, false);
+		final ExecutionDataStore enabledStore = runSelectiveTargetWorkload(
+				compiled, true);
+
+		final Map<String, List<Integer>> extWrites;
+		{
+			final Instrumenter instr = new Instrumenter(
+					new SystemPropertiesRuntime());
+			instr.setEntryProbes(true);
+			extWrites = extractProbeWrites(
+					instr.instrument(compiled, "SelectiveEligibilityTarget"));
+		}
+		final ExecutionData execData = enabledStore
+				.get(CRC64.classId(compiled));
+		assertNotNull(execData);
+		final boolean[] probes = execData.getProbes();
+		// throwNull() keeps its entry probe and hits it before ATHROW
+		final List<Integer> throwNullIds = extWrites.get("throwNull()V");
+		assertEquals(2, throwNullIds.size());
+		assertTrue(probes[throwNullIds.get(0).intValue()]);
+		assertTrue(probes[throwNullIds.get(1).intValue()]);
+		// implicitNpe(null) throws before standard probe -> entry hit, std
+		// unhit
+		final List<Integer> npeIds = extWrites
+				.get("implicitNpe(Ljava/lang/String;)I");
+		assertEquals(2, npeIds.size());
+		assertTrue(probes[npeIds.get(0).intValue()]);
+		assertFalse(probes[npeIds.get(1).intValue()]);
+		// Proven-safe methods hit their standard probe
+		for (final String safeKey : expectedSkipped) {
+			final List<Integer> ids = extWrites.get(safeKey);
+			assertEquals(1, ids.size());
+			assertTrue("Standard probe should be hit for " + safeKey,
+					probes[ids.get(0).intValue()]);
+		}
+		assertClassCoverageEqual(analyzeSingle(compiled, disabledStore),
+				analyzeSingle(compiled, enabledStore));
+	}
+
+	private ExecutionDataStore runSelectiveTargetWorkload(final byte[] original,
+			final boolean entryProbes) throws Exception {
+		final RuntimeData data = new RuntimeData();
+		final IRuntime runtime = new SystemPropertiesRuntime();
+		runtime.startup(data);
+		try {
+			final Instrumenter instr = new Instrumenter(runtime);
+			instr.setEntryProbes(entryProbes);
+			final byte[] instrumented = instr.instrument(original,
+					SelectiveEligibilityTarget.class.getName());
+			verifyBytecode(instrumented);
+
+			final Class<?> loaded = new TargetLoader().add(
+					SelectiveEligibilityTarget.class.getName(), instrumented);
+			final Object instance = loaded.getDeclaredConstructor()
+					.newInstance();
+			loaded.getMethod("emptyVoid").invoke(null);
+			loaded.getMethod("ignoreArg", String.class).invoke(null,
+					new Object[] { null });
+			loaded.getMethod("returnNull").invoke(null);
+			loaded.getMethod("returnTrue").invoke(null);
+			loaded.getMethod("returnSmallInt").invoke(null);
+			loaded.getMethod("returnLargeInt").invoke(null);
+			loaded.getMethod("returnLong").invoke(null);
+			loaded.getMethod("returnFloat").invoke(null);
+			loaded.getMethod("returnDouble").invoke(null);
+			loaded.getMethod("returnString").invoke(null);
+			loaded.getMethod("setValue", Integer.TYPE).invoke(instance,
+					Integer.valueOf(7));
+			assertEquals(Integer.valueOf(7),
+					loaded.getMethod("getValue").invoke(instance));
+			loaded.getMethod("setStaticValue", Integer.TYPE).invoke(null,
+					Integer.valueOf(9));
+			assertEquals(Integer.valueOf(9),
+					loaded.getMethod("getStaticValue").invoke(null));
+			loaded.getMethod("returnParam", Integer.TYPE).invoke(null,
+					Integer.valueOf(3));
+			loaded.getMethod("returnThis").invoke(instance);
+			assertEquals(String.class,
+					loaded.getMethod("returnClassLiteral").invoke(null));
+			loaded.getMethod("syncEmpty").invoke(null);
+			loaded.getMethod("syncConst").invoke(null);
+			loaded.getMethod("branchConst", Boolean.TYPE).invoke(null,
+					Boolean.TRUE);
+			try {
+				loaded.getMethod("throwNull").invoke(null);
+				fail("Expected NullPointerException");
+			} catch (final InvocationTargetException e) {
+				assertTrue(e.getCause() instanceof NullPointerException);
+			}
+			try {
+				loaded.getMethod("implicitNpe", String.class).invoke(null,
+						new Object[] { null });
+				fail("Expected NullPointerException");
+			} catch (final InvocationTargetException e) {
+				assertTrue(e.getCause() instanceof NullPointerException);
+			}
+			return collectViaExecRoundTrip(data);
+		} finally {
+			runtime.shutdown();
 		}
 	}
 
@@ -879,7 +1411,7 @@ public class MethodEntryProbesTest {
 
 		final ProbeCounter emptyCounter = ProbeCounter.count(
 				InstrSupport.classReaderFor(emptyBytes),
-				EntryProbePolicy.CLASSES);
+				EntryProbePolicy.SELECTIVE);
 		assertEquals(0, emptyCounter.getStandardCount());
 		assertEquals(0, emptyCounter.getEntryCount());
 		assertEquals(0, emptyCounter.getCount());
@@ -947,11 +1479,13 @@ public class MethodEntryProbesTest {
 			implements IExecutionDataAccessorGenerator {
 
 		int probeCount;
+		final List<Integer> allProbeCounts = new ArrayList<Integer>();
 
 		public int generateDataAccessor(final long classId,
 				final String classname, final int probeCount,
 				final MethodVisitor mv) {
 			this.probeCount = probeCount;
+			this.allProbeCounts.add(Integer.valueOf(probeCount));
 			InstrSupport.push(mv, probeCount);
 			mv.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_BOOLEAN);
 			return 1;
@@ -1139,7 +1673,7 @@ public class MethodEntryProbesTest {
 			}
 		};
 		InstrSupport.classReaderFor(classBytes).accept(new ClassProbesAdapter(
-				visitor, false, EntryProbePolicy.CLASSES, tailStart), 0);
+				visitor, false, EntryProbePolicy.SELECTIVE, tailStart), 0);
 		return result;
 	}
 
@@ -1467,6 +2001,129 @@ public class MethodEntryProbesTest {
 			def.visitMaxs(0, 0);
 			def.visitEnd();
 		}
+
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] buildRichInterface(final int version,
+			final String internalName, final boolean withClinit,
+			final boolean withMethods, final boolean failingClinit) {
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(version,
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
+						| Opcodes.ACC_ABSTRACT,
+				internalName, null, "java/lang/Object", null);
+
+		if (withClinit) {
+			cw.visitField(
+					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL,
+					"FLAG", "I", null, null).visitEnd();
+			final MethodVisitor clinit = cw.visitMethod(Opcodes.ACC_STATIC,
+					"<clinit>", "()V", null, null);
+			clinit.visitCode();
+			final Label l0 = new Label();
+			clinit.visitLabel(l0);
+			clinit.visitLineNumber(10, l0);
+			if (failingClinit) {
+				clinit.visitInsn(Opcodes.ICONST_1);
+				clinit.visitLdcInsn("0");
+				clinit.visitMethodInsn(Opcodes.INVOKESTATIC,
+						"java/lang/Integer", "parseInt",
+						"(Ljava/lang/String;)I", false);
+				clinit.visitInsn(Opcodes.IDIV);
+			} else {
+				clinit.visitInsn(Opcodes.ICONST_1);
+			}
+			clinit.visitFieldInsn(Opcodes.PUTSTATIC, internalName, "FLAG", "I");
+			clinit.visitInsn(Opcodes.RETURN);
+			clinit.visitMaxs(0, 0);
+			clinit.visitEnd();
+		}
+
+		cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "abs", "()V",
+				null, null).visitEnd();
+
+		if (withMethods) {
+			// defaultFail(String): NPE before standard probe
+			final MethodVisitor defFail = cw.visitMethod(Opcodes.ACC_PUBLIC,
+					"defaultFail", "(Ljava/lang/String;)I", null, null);
+			defFail.visitCode();
+			final Label l1 = new Label();
+			defFail.visitLabel(l1);
+			defFail.visitLineNumber(20, l1);
+			defFail.visitVarInsn(Opcodes.ALOAD, 1);
+			defFail.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+					"length", "()I", false);
+			defFail.visitInsn(Opcodes.IRETURN);
+			defFail.visitMaxs(0, 0);
+			defFail.visitEnd();
+
+			// staticFail(int): division by zero before standard probe
+			final MethodVisitor staticFail = cw.visitMethod(
+					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "staticFail",
+					"(I)I", null, null);
+			staticFail.visitCode();
+			final Label l2 = new Label();
+			staticFail.visitLabel(l2);
+			staticFail.visitLineNumber(30, l2);
+			staticFail.visitIntInsn(Opcodes.BIPUSH, 42);
+			staticFail.visitVarInsn(Opcodes.ILOAD, 0);
+			staticFail.visitInsn(Opcodes.IDIV);
+			staticFail.visitInsn(Opcodes.IRETURN);
+			staticFail.visitMaxs(0, 0);
+			staticFail.visitEnd();
+
+			// safeDefault(): proven-safe constant return
+			final MethodVisitor safeDef = cw.visitMethod(Opcodes.ACC_PUBLIC,
+					"safeDefault", "()I", null, null);
+			safeDef.visitCode();
+			final Label l3 = new Label();
+			safeDef.visitLabel(l3);
+			safeDef.visitLineNumber(40, l3);
+			safeDef.visitIntInsn(Opcodes.BIPUSH, 42);
+			safeDef.visitInsn(Opcodes.IRETURN);
+			safeDef.visitMaxs(0, 0);
+			safeDef.visitEnd();
+
+			// safeStatic(): proven-safe void return
+			final MethodVisitor safeStatic = cw.visitMethod(
+					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "safeStatic",
+					"()V", null, null);
+			safeStatic.visitCode();
+			final Label l4 = new Label();
+			safeStatic.visitLabel(l4);
+			safeStatic.visitLineNumber(50, l4);
+			safeStatic.visitInsn(Opcodes.RETURN);
+			safeStatic.visitMaxs(0, 0);
+			safeStatic.visitEnd();
+		}
+
+		cw.visitEnd();
+		return cw.toByteArray();
+	}
+
+	private static byte[] buildInterfaceImpl(final int version,
+			final String implName, final String itfName) {
+		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+		cw.visit(version, Opcodes.ACC_PUBLIC, implName, null,
+				"java/lang/Object", new String[] { itfName });
+		final MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>",
+				"()V", null, null);
+		init.visitCode();
+		init.visitVarInsn(Opcodes.ALOAD, 0);
+		init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object",
+				"<init>", "()V", false);
+		init.visitInsn(Opcodes.RETURN);
+		init.visitMaxs(0, 0);
+		init.visitEnd();
+
+		final MethodVisitor abs = cw.visitMethod(Opcodes.ACC_PUBLIC, "abs",
+				"()V", null, null);
+		abs.visitCode();
+		abs.visitInsn(Opcodes.RETURN);
+		abs.visitMaxs(0, 0);
+		abs.visitEnd();
 
 		cw.visitEnd();
 		return cw.toByteArray();

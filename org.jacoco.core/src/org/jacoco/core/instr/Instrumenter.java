@@ -78,7 +78,7 @@ public class Instrumenter {
 
 	/**
 	 * Determines whether tail-appended method-entry probes should be inserted
-	 * into eligible class methods. Default is <code>false</code>.
+	 * into eligible class and interface methods. Default is <code>false</code>.
 	 *
 	 * @param flag
 	 *            <code>true</code> if method-entry probes should be inserted
@@ -97,19 +97,22 @@ public class Instrumenter {
 				throw new IllegalStateException();
 			}
 		};
-		final IProbeArrayStrategy strategy = ProbeArrayStrategyFactory
-				.createFor(classId, reader, accessorGenerator);
 		final int version = InstrSupport.getMajorVersion(reader);
-		final EntryProbePolicy policy = entryProbes ? EntryProbePolicy.CLASSES
+		final EntryProbePolicy policy = entryProbes ? EntryProbePolicy.SELECTIVE
 				: EntryProbePolicy.NONE;
+		final IProbeArrayStrategy strategy;
 		final ClassVisitor visitor;
 		if (policy.isClassEligible(reader.getAccess())) {
 			final ProbeCounter counter = ProbeCounter.count(reader, policy);
+			strategy = ProbeArrayStrategyFactory.createFor(classId, reader,
+					accessorGenerator, counter);
 			visitor = new ClassProbesAdapter(
 					new ClassInstrumenter(strategy, writer),
 					InstrSupport.needsFrames(version), policy,
 					counter.getStandardCount());
 		} else {
+			strategy = ProbeArrayStrategyFactory.createFor(classId, reader,
+					accessorGenerator);
 			visitor = new ClassProbesAdapter(
 					new ClassInstrumenter(strategy, writer),
 					InstrSupport.needsFrames(version));

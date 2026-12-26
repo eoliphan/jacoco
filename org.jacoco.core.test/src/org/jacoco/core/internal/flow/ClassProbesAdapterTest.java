@@ -154,15 +154,15 @@ public class ClassProbesAdapterTest {
 	}
 
 	@Test
-	public void testEntryProbeCountingAndTailAssignmentSkipsAbstractAndNative() {
+	public void testEntryProbeCountingAndTailAssignmentSkipsAbstractNativeAndSafe() {
 		final MockClassVisitor countVisitor = new MockClassVisitor();
 		final ClassProbesAdapter countAdapter = new ClassProbesAdapter(
-				countVisitor, false, EntryProbePolicy.CLASSES);
+				countVisitor, false, EntryProbePolicy.SELECTIVE);
 		emitMixedClass(countAdapter, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT);
 
-		assertEquals(4, countAdapter.getStandardProbeCount());
+		assertEquals(5, countAdapter.getStandardProbeCount());
 		assertEquals(2, countAdapter.getEntryProbeCount());
-		assertEquals(6, countVisitor.count);
+		assertEquals(7, countVisitor.count);
 
 		final List<String> events = new ArrayList<String>();
 		final MockClassVisitor emitVisitor = new MockClassVisitor() {
@@ -205,17 +205,19 @@ public class ClassProbesAdapterTest {
 			}
 		};
 		final ClassProbesAdapter emitAdapter = new ClassProbesAdapter(
-				emitVisitor, false, EntryProbePolicy.CLASSES,
+				emitVisitor, false, EntryProbePolicy.SELECTIVE,
 				countAdapter.getStandardProbeCount());
 		emitMixedClass(emitAdapter, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT);
 
-		assertEquals(6, emitVisitor.count);
-		assertEquals(Arrays.asList("m1:entry:4", "m1:std:0", "m2:entry:5",
-				"m2:std:1", "m2:std:2", "m2:std:3"), events);
+		assertEquals(7, emitVisitor.count);
+		assertEquals(
+				Arrays.asList("m1:entry:5", "m1:std:0", "safeConst:std:1",
+						"m2:entry:6", "m2:std:2", "m2:std:3", "m2:std:4"),
+				events);
 	}
 
 	@Test
-	public void testEntryProbeClassesPolicyLeavesInterfacesUnchanged() {
+	public void testEntryProbeSelectivePolicyIncludesInterfacesAndSkipsAbstractOnly() {
 		final List<Integer> entryIds = new ArrayList<Integer>();
 		final MockClassVisitor cv = new MockClassVisitor() {
 			@Override
@@ -230,21 +232,50 @@ public class ClassProbesAdapterTest {
 			}
 		};
 		final ClassProbesAdapter adapter = new ClassProbesAdapter(cv, false,
-				EntryProbePolicy.CLASSES, 4);
+				EntryProbePolicy.SELECTIVE, 5);
 		emitMixedClass(adapter, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
 				| Opcodes.ACC_ABSTRACT);
 
-		assertEquals(4, adapter.getStandardProbeCount());
-		assertEquals(0, adapter.getEntryProbeCount());
-		assertEquals(4, cv.count);
-		assertTrue(entryIds.isEmpty());
+		assertEquals(5, adapter.getStandardProbeCount());
+		assertEquals(2, adapter.getEntryProbeCount());
+		assertEquals(7, cv.count);
+		assertEquals(Arrays.asList(Integer.valueOf(5), Integer.valueOf(6)),
+				entryIds);
+
+		final List<Integer> absEntryIds = new ArrayList<Integer>();
+		final MockClassVisitor absCv = new MockClassVisitor() {
+			@Override
+			public MethodProbesVisitor visitMethod(int access, String name,
+					String desc, String signature, String[] exceptions) {
+				return new MethodProbesVisitor() {
+					@Override
+					public void visitEntryProbe(int probeId) {
+						absEntryIds.add(Integer.valueOf(probeId));
+					}
+				};
+			}
+		};
+		final ClassProbesAdapter absAdapter = new ClassProbesAdapter(absCv,
+				false, EntryProbePolicy.SELECTIVE, 0);
+		absAdapter.visit(Opcodes.V1_8,
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
+						| Opcodes.ACC_ABSTRACT,
+				"AbstractOnly", null, "java/lang/Object", null);
+		absAdapter.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "a",
+				"()V", null, null).visitEnd();
+		absAdapter.visitEnd();
+
+		assertEquals(0, absAdapter.getStandardProbeCount());
+		assertEquals(0, absAdapter.getEntryProbeCount());
+		assertEquals(0, absCv.count);
+		assertTrue(absEntryIds.isEmpty());
 	}
 
 	@Test
 	public void testEntryProbeStartMismatchThrowsIllegalStateException() {
 		final MockClassVisitor cv = new MockClassVisitor();
 		final ClassProbesAdapter adapter = new ClassProbesAdapter(cv, false,
-				EntryProbePolicy.CLASSES, 99);
+				EntryProbePolicy.SELECTIVE, 99);
 		adapter.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "Foo", null,
 				"java/lang/Object", null);
 		writeMethod(adapter);
@@ -259,12 +290,15 @@ public class ClassProbesAdapterTest {
 	private void emitMixedClass(final ClassVisitor cv, final int classAccess) {
 		cv.visit(Opcodes.V1_8, classAccess, "Mixed", null, "java/lang/Object",
 				null);
-		// m1: 1 standard probe
-		MethodVisitor mv1 = cv.visitMethod(Opcodes.ACC_PUBLIC, "m1", "()V",
-				null, null);
+		// m1: non-trivial method (1 standard probe, 1 entry probe)
+		MethodVisitor mv1 = cv.visitMethod(Opcodes.ACC_PUBLIC, "m1",
+				"(Ljava/lang/String;)I", null, null);
 		mv1.visitCode();
-		mv1.visitInsn(Opcodes.RETURN);
-		mv1.visitMaxs(0, 1);
+		mv1.visitVarInsn(Opcodes.ALOAD, 1);
+		mv1.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "length",
+				"()I", false);
+		mv1.visitInsn(Opcodes.IRETURN);
+		mv1.visitMaxs(1, 2);
 		mv1.visitEnd();
 		// abstract method between concrete methods
 		cv.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "abs", "()V",
@@ -272,7 +306,15 @@ public class ClassProbesAdapterTest {
 		// native method between concrete methods
 		cv.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "nat", "()V",
 				null, null).visitEnd();
-		// m2: 3 standard probes
+		// safeConst: proven-safe constant return (1 standard probe, 0 entry)
+		MethodVisitor safe = cv.visitMethod(Opcodes.ACC_PUBLIC, "safeConst",
+				"()I", null, null);
+		safe.visitCode();
+		safe.visitIntInsn(Opcodes.BIPUSH, 7);
+		safe.visitInsn(Opcodes.IRETURN);
+		safe.visitMaxs(1, 1);
+		safe.visitEnd();
+		// m2: 3 standard probes, 1 entry probe
 		MethodVisitor mv2 = cv.visitMethod(Opcodes.ACC_PUBLIC, "m2", "()V",
 				null, null);
 		mv2.visitCode();
