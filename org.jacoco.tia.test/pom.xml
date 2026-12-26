@@ -65,12 +65,29 @@
       <version>${project.version}</version>
     </dependency>
     <dependency>
+      <groupId>org.ow2.asm</groupId>
+      <artifactId>asm-analysis</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.ow2.asm</groupId>
+      <artifactId>asm-util</artifactId>
+    </dependency>
+    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
     </dependency>
     <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-engine</artifactId>
+    </dependency>
+    <dependency>
       <groupId>net.jqwik</groupId>
       <artifactId>jqwik</artifactId>
+      <version>${jqwik.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>net.jqwik</groupId>
+      <artifactId>jqwik-engine</artifactId>
       <version>${jqwik.version}</version>
     </dependency>
     <dependency>
@@ -99,6 +116,7 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <failIfNoTests>true</failIfNoTests>
+          <argLine>@{argLine} -Xverify:all</argLine>
           <systemPropertyVariables>
             <jqwik.database>${project.build.directory}/jqwik-database</jqwik.database>
           </systemPropertyVariables>
@@ -270,6 +288,9 @@
                 <param>*_jcstress</param>
                 <param>*_jcstress_*</param>
               </excludedClasses>
+              <excludedTestClasses>
+                <param>org.jacoco.tia.fuzz.*</param>
+              </excludedTestClasses>
               <additionalSources>
                 <param>../org.jacoco.tia/src</param>
                 <param>../org.jacoco.core/src</param>
