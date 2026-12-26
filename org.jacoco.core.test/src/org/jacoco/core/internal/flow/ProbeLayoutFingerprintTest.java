@@ -114,6 +114,8 @@ public class ProbeLayoutFingerprintTest {
 				break;
 			case 2:
 				r = flag ? 20 : 21;
+				// intentional fall-through to create a multi-target default
+				// label
 			default:
 				r += 1;
 				break;
@@ -125,6 +127,8 @@ public class ProbeLayoutFingerprintTest {
 				break;
 			case 300:
 				r += flag ? 6 : 7;
+				// intentional fall-through to create a multi-target default
+				// label
 			default:
 				r += 2;
 				break;

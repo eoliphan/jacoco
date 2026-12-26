@@ -33,7 +33,6 @@ import java.util.List;
 import org.jacoco.agent.rt.internal.Agent;
 import org.jacoco.agent.rt.internal.AgentRuntimeIsolationRule;
 import org.jacoco.core.JaCoCo;
-import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.internal.flow.EntryProbePolicy;
 import org.jacoco.core.internal.flow.ProbeLayoutInfo;
 import org.jacoco.core.runtime.AgentOptions;
@@ -389,18 +388,6 @@ public class TiaSpiTest {
 	@Test
 	public void collection_failure_should_report_failed_collection_and_not_attempted_delivery()
 			throws Exception {
-		final RuntimeException captureFailure = new IllegalStateException(
-				"capture boom");
-		final RuntimeData failingData = new RuntimeData() {
-			@Override
-			public ExecutionData getExecutionData(final Long id,
-					final String name, final int probecount) {
-				throw captureFailure;
-			}
-		};
-		// Trigger capture failure by passing a RuntimeData whose
-		// collectStoreHitsAndReset throws via reflection-injected store or
-		// subclass
 		final AgentOptions options = baseOptions("cap-fail", false);
 		final Class<?> tiaAgentClass = Class
 				.forName("org.jacoco.agent.rt.internal.TiaAgent");
@@ -441,7 +428,6 @@ public class TiaSpiTest {
 		assertEquals("<none>", outcome.getMetadata().getSessionId());
 		assertNotNull(outcome.getFailure());
 		assertTrue(outcome.toString().contains("FAILED"));
-		assertNotNull(failingData);
 	}
 
 	@Test

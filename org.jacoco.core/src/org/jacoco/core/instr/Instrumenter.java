@@ -118,38 +118,31 @@ public class Instrumenter {
 		final EntryProbePolicy policy = entryProbes ? EntryProbePolicy.SELECTIVE
 				: EntryProbePolicy.NONE;
 		final IProbeLayoutObserver observer = probeLayoutObserver;
-		final IProbeArrayStrategy strategy;
-		final ClassProbesAdapter adapter;
-		final ProbeLayoutFingerprintVisitor fingerprintVisitor;
-		if (policy.isClassEligible(reader.getAccess())) {
-			final ProbeCounter counter = ProbeCounter.count(reader, policy);
-			strategy = ProbeArrayStrategyFactory.createFor(classId, reader,
-					accessorGenerator, counter);
-			final ClassProbesVisitor classInstrumenter = new ClassInstrumenter(
-					strategy, writer);
-			fingerprintVisitor = observer == null ? null
-					: new ProbeLayoutFingerprintVisitor(classInstrumenter,
-							classId, policy);
-			final ClassProbesVisitor target = fingerprintVisitor == null
-					? classInstrumenter
-					: fingerprintVisitor;
-			adapter = new ClassProbesAdapter(target,
-					InstrSupport.needsFrames(version), policy,
-					counter.getStandardCount());
-		} else {
-			strategy = ProbeArrayStrategyFactory.createFor(classId, reader,
-					accessorGenerator);
-			final ClassProbesVisitor classInstrumenter = new ClassInstrumenter(
-					strategy, writer);
-			fingerprintVisitor = observer == null ? null
-					: new ProbeLayoutFingerprintVisitor(classInstrumenter,
-							classId, policy);
-			final ClassProbesVisitor target = fingerprintVisitor == null
-					? classInstrumenter
-					: fingerprintVisitor;
-			adapter = new ClassProbesAdapter(target,
-					InstrSupport.needsFrames(version));
-		}
+		final boolean useEntryProbes = policy
+				.isClassEligible(reader.getAccess());
+		final ProbeCounter counter = useEntryProbes
+				? ProbeCounter.count(reader, policy)
+				: null;
+		final IProbeArrayStrategy strategy = useEntryProbes
+				? ProbeArrayStrategyFactory.createFor(classId, reader,
+						accessorGenerator, counter)
+				: ProbeArrayStrategyFactory.createFor(classId, reader,
+						accessorGenerator);
+		final ClassProbesVisitor classInstrumenter = new ClassInstrumenter(
+				strategy, writer);
+		final ProbeLayoutFingerprintVisitor fingerprintVisitor = observer == null
+				? null
+				: new ProbeLayoutFingerprintVisitor(classInstrumenter, classId,
+						policy);
+		final ClassProbesVisitor target = fingerprintVisitor == null
+				? classInstrumenter
+				: fingerprintVisitor;
+		final ClassProbesAdapter adapter = useEntryProbes
+				? new ClassProbesAdapter(target,
+						InstrSupport.needsFrames(version), policy,
+						counter.getStandardCount())
+				: new ClassProbesAdapter(target,
+						InstrSupport.needsFrames(version));
 		reader.accept(adapter, ClassReader.EXPAND_FRAMES);
 		if (fingerprintVisitor != null) {
 			observer.onProbeLayout(fingerprintVisitor.buildLayout(
