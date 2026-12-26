@@ -1,0 +1,194 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "sample-trace",
+    "description": "Hand-written ITF fixture exercising ordered states and ITF value encodings"
+  },
+  "vars": [
+    "stepName",
+    "quiescent",
+    "count",
+    "largeId",
+    "hits",
+    "writers",
+    "summary",
+    "tags",
+    "pair"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "stepName": "init",
+      "quiescent": true,
+      "count": {
+        "#bigint": "0"
+      },
+      "largeId": {
+        "#bigint": "9223372036854775808"
+      },
+      "hits": {
+        "#set": []
+      },
+      "writers": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "phase": "idle",
+              "buffered": {
+                "#set": []
+              }
+            }
+          ]
+        ]
+      },
+      "summary": {
+        "sessionId": {
+          "#bigint": "1"
+        },
+        "complete": true
+      },
+      "tags": [],
+      "pair": {
+        "#tup": [
+          "start",
+          {
+            "#bigint": "0"
+          }
+        ]
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "stepName": "write-probe",
+      "quiescent": false,
+      "count": {
+        "#bigint": "2"
+      },
+      "largeId": {
+        "#bigint": "-18446744073709551616"
+      },
+      "hits": {
+        "#set": [
+          {
+            "cls": {
+              "#bigint": "1"
+            },
+            "probe": {
+              "#bigint": "3"
+            }
+          },
+          {
+            "cls": {
+              "#bigint": "1"
+            },
+            "probe": {
+              "#bigint": "1"
+            }
+          }
+        ]
+      },
+      "writers": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "phase": "active",
+              "buffered": {
+                "#set": [
+                  {
+                    "#bigint": "1"
+                  },
+                  {
+                    "#bigint": "3"
+                  }
+                ]
+              }
+            }
+          ],
+          [
+            {
+              "#bigint": "2"
+            },
+            {
+              "phase": "idle",
+              "buffered": {
+                "#set": []
+              }
+            }
+          ]
+        ]
+      },
+      "summary": {
+        "sessionId": {
+          "#bigint": "1"
+        },
+        "complete": false
+      },
+      "tags": [
+        "probe",
+        "buffered"
+      ],
+      "pair": {
+        "#tup": [
+          "active",
+          {
+            "#bigint": "2"
+          }
+        ]
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "stepName": "collect-and-reset",
+      "quiescent": true,
+      "count": {
+        "#bigint": "-1"
+      },
+      "largeId": {
+        "#bigint": "0"
+      },
+      "hits": {
+        "#set": []
+      },
+      "writers": {
+        "#map": [
+          [
+            {
+              "cls": {
+                "#bigint": "1"
+              },
+              "probe": {
+                "#bigint": "1"
+              }
+            },
+            true
+          ]
+        ]
+      },
+      "summary": {
+        "sessionId": {
+          "#bigint": "2"
+        },
+        "complete": true
+      },
+      "tags": [
+        "reset"
+      ],
+      "pair": {
+        "#tup": []
+      }
+    }
+  ]
+}
