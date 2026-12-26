@@ -12,6 +12,9 @@
  *******************************************************************************/
 package org.jacoco.tia.jcstress;
 
+import java.util.List;
+
+import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.runtime.ExecutionDataSnapshot;
 import org.jacoco.core.runtime.RuntimeData;
 import org.openjdk.jcstress.annotations.Actor;
@@ -50,8 +53,11 @@ public class SnapshotStabilityUnderProbeWritesStress {
 	public void collector(final III_Result r) {
 		final ExecutionDataSnapshot snap = data.captureHitsAndReset(false);
 		published = snap;
-		final boolean[] copy = snap.getExecutionData().get(0).getProbes();
-		r.r1 = (copy != probes && copy[0] && copy[31] && !copy[5]) ? 1 : 0;
+		final List<ExecutionData> entries = snap.getExecutionData();
+		final boolean[] copy = entries.isEmpty() ? null
+				: entries.get(0).getProbes();
+		r.r1 = (copy != null && copy != probes && copy[0] && copy[31]
+				&& !copy[5]) ? 1 : 0;
 	}
 
 	@Actor
@@ -70,8 +76,11 @@ public class SnapshotStabilityUnderProbeWritesStress {
 
 	@Arbiter
 	public void arbiter(final III_Result r) {
-		final boolean[] copy = published.getExecutionData().get(0).getProbes();
-		r.r3 = (copy != probes && copy[0] && copy[31] && !copy[5]) ? 1 : 0;
+		final List<ExecutionData> entries = published.getExecutionData();
+		final boolean[] copy = entries.isEmpty() ? null
+				: entries.get(0).getProbes();
+		r.r3 = (copy != null && copy != probes && copy[0] && copy[31]
+				&& !copy[5]) ? 1 : 0;
 	}
 
 }

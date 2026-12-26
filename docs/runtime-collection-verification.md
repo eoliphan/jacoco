@@ -101,17 +101,16 @@ Run locally:
 | `org.jacoco.core.runtime.DeliveryOutcome` | New TIA runtime enum | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.core.runtime.EvidenceCompleteness` | New TIA runtime enum | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.core.runtime.ExecutionDataSnapshot` | New TIA runtime logic | 17 | 17 | 100.0% | 0 | 0 |
-| `org.jacoco.core.runtime.RuntimeData` | Touched runtime class | 31 | 31 | 100.0% | 0 | 0 |
+| `org.jacoco.core.runtime.RuntimeData` | Touched runtime class | 35 | 35 | 100.0% | 0 | 0 |
 | `org.jacoco.core.runtime.UncertaintyScope` | New TIA runtime enum | 3 | 2 | 66.7% | 1 | 0 |
 | `org.jacoco.tia.ProbeHits` | New TIA companion logic | 8 | 8 | 100.0% | 0 | 0 |
-| **Total (all touched runtime/data + TIA)** | | **144** | **140** | **97.2%** | **4** | **0** |
+| **Total (all touched runtime/data + TIA)** | | **148** | **144** | **97.3%** | **4** | **0** |
 | **Subtotal (new TIA production logic)** | | **110** | **106** | **96.4%** | **4** | **0** |
 
 ### Justified Exclusions
 
 1. **PIT `<excludedMethods>` on `org.jacoco.core.runtime.RuntimeData`**:
    - `generateArgumentArray`, `generateAccessCall`: Untouched upstream ASM bytecode-emission helpers used during class instrumentation to call `RuntimeData.equals(Object[])`. They are outside the runtime collection path and are tested by `org.jacoco.core.test/RuntimeDataTest` and `org.jacoco.core.test.validation`.
-   - `equals`: Untouched upstream `Object.equals` probe-array lookup bridge on `RuntimeData`. It is outside the runtime collection path and is tested by `org.jacoco.core.test/RuntimeDataTest`.
 2. **PIT `<excludedClasses>` test and harness infrastructure**:
    - `*Test`, `*Tests`, `*TestCase`, `*Properties`, `org.jacoco.tia.jcstress.*`, `*_jcstress`, `*_jcstress_*`: Test code and generated jcstress harness classes are excluded so PIT mutates production classes only.
 3. **Documented equivalent survivors (4 total, not excluded from PIT)**:
