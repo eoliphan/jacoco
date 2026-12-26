@@ -14,8 +14,10 @@ package org.jacoco.core.data;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -149,6 +151,31 @@ public final class ExecutionDataStore implements IExecutionDataVisitor {
 		for (final ExecutionData executionData : this.entries.values()) {
 			executionData.reset();
 		}
+	}
+
+	/**
+	 * Collects independent snapshots for all classes with recorded probe hits
+	 * and resets their live probe arrays in place in a single pass. Classes
+	 * without hits are skipped without clearing their probe arrays.
+	 *
+	 * @return list of independent {@link ExecutionData} snapshots for classes
+	 *         that had hits
+	 */
+	public List<ExecutionData> collectHitsAndReset() {
+		List<ExecutionData> snapshots = null;
+		for (final ExecutionData entry : entries.values()) {
+			final ExecutionData snapshot = entry.copyAndResetIfHit();
+			if (snapshot != null) {
+				if (snapshots == null) {
+					snapshots = new ArrayList<ExecutionData>();
+				}
+				snapshots.add(snapshot);
+			}
+		}
+		if (snapshots == null) {
+			return Collections.emptyList();
+		}
+		return snapshots;
 	}
 
 	/**

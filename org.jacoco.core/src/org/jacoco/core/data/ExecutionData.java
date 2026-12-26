@@ -106,12 +106,24 @@ public final class ExecutionData {
 	 * @return <code>true</code>, if at least one probe has been hit
 	 */
 	public boolean hasHits() {
-		for (final boolean p : probes) {
-			if (p) {
-				return true;
-			}
+		return ProbeScanner.INSTANCE.hasHits(probes);
+	}
+
+	/**
+	 * If any probe has been hit, creates an independent copy of this execution
+	 * data and resets the live probe array in place. If no probe has been hit,
+	 * returns <code>null</code> without clearing the probe array.
+	 *
+	 * @return independent snapshot with copied probe data, or <code>null</code>
+	 *         if no probe was hit
+	 */
+	ExecutionData copyAndResetIfHit() {
+		if (!hasHits()) {
+			return null;
 		}
-		return false;
+		final boolean[] copy = probes.clone();
+		Arrays.fill(probes, false);
+		return new ExecutionData(id, name, copy);
 	}
 
 	/**
