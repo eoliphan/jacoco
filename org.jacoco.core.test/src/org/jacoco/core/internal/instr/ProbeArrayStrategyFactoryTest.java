@@ -20,6 +20,7 @@ import static org.junit.Assert.fail;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jacoco.core.internal.flow.EntryProbePolicy;
 import org.jacoco.core.runtime.IExecutionDataAccessorGenerator;
 import org.jacoco.core.runtime.OfflineInstrumentationAccessGenerator;
 import org.junit.Before;
@@ -272,6 +273,124 @@ public class ProbeArrayStrategyFactoryTest {
 	public void test_java11_module() {
 		final IProbeArrayStrategy strategy = createForModule(Opcodes.V11);
 		assertEquals(NoneProbeArrayStrategy.class, strategy.getClass());
+	}
+
+	@Test
+	public void test_java8_interface_with_selective_entry_probes_uses_final_count() {
+		final List<Integer> recordedCounts = new ArrayList<Integer>();
+		final IExecutionDataAccessorGenerator recording = new IExecutionDataAccessorGenerator() {
+			public int generateDataAccessor(long classid, String classname,
+					int probecount, MethodVisitor mv) {
+				recordedCounts.add(Integer.valueOf(probecount));
+				return 1;
+			}
+		};
+		final byte[] bytes = createNonTrivialInterface(Opcodes.V1_8, true,
+				true);
+		final IProbeArrayStrategy strategy = ProbeArrayStrategyFactory
+				.createFor(0, new ClassReader(bytes), recording,
+						EntryProbePolicy.SELECTIVE);
+		assertEquals(InterfaceFieldProbeArrayStrategy.class,
+				strategy.getClass());
+
+		// 2 standard probes (<clinit> + doit) + 2 entry probes = 4 final probes
+		cv.isInterface = true;
+		strategy.storeInstance(cv.visitMethod(0, "<clinit>", null, null, null),
+				true, 0);
+		assertEquals(1, recordedCounts.size());
+		assertEquals(Integer.valueOf(4), recordedCounts.get(0));
+	}
+
+	@Test
+	public void test_java8_and_java11_clinit_only_interface_with_selective_entry_probes_uses_final_count() {
+		for (final int version : new int[] { Opcodes.V1_8, Opcodes.V11 }) {
+			final List<Integer> recordedCounts = new ArrayList<Integer>();
+			final IExecutionDataAccessorGenerator recording = new IExecutionDataAccessorGenerator() {
+				public int generateDataAccessor(long classid, String classname,
+						int probecount, MethodVisitor mv) {
+					recordedCounts.add(Integer.valueOf(probecount));
+					return 1;
+				}
+			};
+			final byte[] bytes = createNonTrivialInterface(version, true,
+					false);
+			final IProbeArrayStrategy strategy = ProbeArrayStrategyFactory
+					.createFor(0, new ClassReader(bytes), recording,
+							EntryProbePolicy.SELECTIVE);
+			assertEquals(LocalProbeArrayStrategy.class, strategy.getClass());
+
+			// 1 standard probe (<clinit>) + 1 entry probe = 2 final probes
+			strategy.storeInstance(
+					cv.visitMethod(0, "<clinit>", null, null, null), true, 0);
+			assertEquals(1, recordedCounts.size());
+			assertEquals(Integer.valueOf(2), recordedCounts.get(0));
+		}
+	}
+
+	@Test
+	public void test_java11_interface_and_abstract_only_interface_with_selective_entry_probes() {
+		final byte[] withMethods = createNonTrivialInterface(Opcodes.V11, true,
+				true);
+		final IProbeArrayStrategy condy = ProbeArrayStrategyFactory.createFor(0,
+				new ClassReader(withMethods), generator,
+				EntryProbePolicy.SELECTIVE);
+		assertEquals(CondyProbeArrayStrategy.class, condy.getClass());
+
+		for (final int version : new int[] { Opcodes.V1_8, Opcodes.V11 }) {
+			final byte[] abstractOnly = createNonTrivialInterface(version,
+					false, false);
+			final IProbeArrayStrategy none = ProbeArrayStrategyFactory
+					.createFor(0, new ClassReader(abstractOnly), generator,
+							EntryProbePolicy.SELECTIVE);
+			assertEquals(NoneProbeArrayStrategy.class, none.getClass());
+		}
+
+		// Non-interface class with selective policy still picks normal strategy
+		final ClassWriter cw = new ClassWriter(0);
+		cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "PlainClass", null,
+				"java/lang/Object", null);
+		cw.visitEnd();
+		final IProbeArrayStrategy clsStrategy = ProbeArrayStrategyFactory
+				.createFor(0, new ClassReader(cw.toByteArray()), generator,
+						EntryProbePolicy.SELECTIVE);
+		assertEquals(ClassFieldProbeArrayStrategy.class,
+				clsStrategy.getClass());
+	}
+
+	private byte[] createNonTrivialInterface(final int version,
+			final boolean clinit, final boolean method) {
+		final ClassWriter writer = new ClassWriter(0);
+		writer.visit(version,
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
+						| Opcodes.ACC_ABSTRACT,
+				"Foo", null, "java/lang/Object", null);
+		if (clinit) {
+			final MethodVisitor mv = writer.visitMethod(
+					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "<clinit>", "()V",
+					null, null);
+			mv.visitCode();
+			mv.visitInsn(Opcodes.ICONST_1);
+			mv.visitFieldInsn(Opcodes.PUTSTATIC, "Foo", "X", "I");
+			mv.visitInsn(Opcodes.RETURN);
+			mv.visitMaxs(1, 0);
+			mv.visitEnd();
+		}
+		if (method) {
+			final MethodVisitor mv = writer.visitMethod(
+					Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "doit",
+					"(Ljava/lang/String;)I", null, null);
+			mv.visitCode();
+			mv.visitVarInsn(Opcodes.ALOAD, 0);
+			mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String",
+					"length", "()I", false);
+			mv.visitInsn(Opcodes.IRETURN);
+			mv.visitMaxs(1, 1);
+			mv.visitEnd();
+		}
+		writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "foo",
+				"()V", null, null).visitEnd();
+		writer.visitEnd();
+		return writer.toByteArray();
 	}
 
 	private IProbeArrayStrategy createForModule(int version) {

@@ -165,6 +165,67 @@ public class InstrumenterTest {
 		assertEquals(standardProbeCount + 2, accessorGenerator.probeCount);
 	}
 
+	@Test
+	public void testInstrumentEntryProbesInterfaceAndAbstractOnlyInterface()
+			throws Exception {
+		// Java 8 interface with <clinit> and non-trivial default method
+		final ClassWriter itfCw = new ClassWriter(0);
+		itfCw.visit(Opcodes.V1_8,
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
+						| Opcodes.ACC_ABSTRACT,
+				"ItfWithCode", null, "java/lang/Object", null);
+		final MethodVisitor clinit = itfCw.visitMethod(Opcodes.ACC_STATIC,
+				"<clinit>", "()V", null, null);
+		clinit.visitCode();
+		clinit.visitInsn(Opcodes.ICONST_1);
+		clinit.visitFieldInsn(Opcodes.PUTSTATIC, "ItfWithCode", "F", "I");
+		clinit.visitInsn(Opcodes.RETURN);
+		clinit.visitMaxs(1, 0);
+		clinit.visitEnd();
+		final MethodVisitor def = itfCw.visitMethod(Opcodes.ACC_PUBLIC, "len",
+				"(Ljava/lang/String;)I", null, null);
+		def.visitCode();
+		def.visitVarInsn(Opcodes.ALOAD, 1);
+		def.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "length",
+				"()I", false);
+		def.visitInsn(Opcodes.IRETURN);
+		def.visitMaxs(1, 2);
+		def.visitEnd();
+		itfCw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "abs",
+				"()V", null, null).visitEnd();
+		itfCw.visitEnd();
+		final byte[] itfBytes = itfCw.toByteArray();
+
+		instrumenter.setEntryProbes(false);
+		instrumenter.instrument(itfBytes, "ItfWithCode");
+		assertEquals(2, accessorGenerator.probeCount);
+
+		instrumenter.setEntryProbes(true);
+		instrumenter.instrument(itfBytes, "ItfWithCode");
+		assertEquals(4, accessorGenerator.probeCount);
+
+		// Abstract-only interface gets zero probes
+		final ClassWriter absCw = new ClassWriter(0);
+		absCw.visit(Opcodes.V1_8,
+				Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE
+						| Opcodes.ACC_ABSTRACT,
+				"AbstractOnlyItf", null, "java/lang/Object", null);
+		absCw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "abs",
+				"()V", null, null).visitEnd();
+		absCw.visitEnd();
+		final byte[] absBytes = absCw.toByteArray();
+
+		accessorGenerator.probeCount = -1;
+		instrumenter.setEntryProbes(false);
+		final byte[] absDisabled = instrumenter.instrument(absBytes,
+				"AbstractOnlyItf");
+		instrumenter.setEntryProbes(true);
+		final byte[] absEnabled = instrumenter.instrument(absBytes,
+				"AbstractOnlyItf");
+		assertArrayEquals(absDisabled, absEnabled);
+		assertEquals(-1, accessorGenerator.probeCount);
+	}
+
 	/**
 	 * Triggers exception in {@link Instrumenter#instrument(byte[], String)}.
 	 */

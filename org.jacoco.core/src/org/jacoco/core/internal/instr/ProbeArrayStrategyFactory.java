@@ -42,12 +42,62 @@ public final class ProbeArrayStrategyFactory {
 	public static IProbeArrayStrategy createFor(final long classId,
 			final ClassReader reader,
 			final IExecutionDataAccessorGenerator accessorGenerator) {
+		return createFor(classId, reader, accessorGenerator,
+				EntryProbePolicy.NONE);
+	}
+
+	/**
+	 * Creates a suitable strategy instance for the class or interface described
+	 * by the given reader under the supplied method-entry probe policy. Created
+	 * instance must be used only to process the class or interface for which it
+	 * has been created and must be used only once.
+	 *
+	 * @param classId
+	 *            class identifier
+	 * @param reader
+	 *            reader to get information about the class
+	 * @param accessorGenerator
+	 *            accessor to the coverage runtime
+	 * @param entryProbePolicy
+	 *            policy controlling method-entry probe eligibility
+	 * @return strategy instance
+	 */
+	public static IProbeArrayStrategy createFor(final long classId,
+			final ClassReader reader,
+			final IExecutionDataAccessorGenerator accessorGenerator,
+			final EntryProbePolicy entryProbePolicy) {
+		return createFor(classId, reader, accessorGenerator,
+				isInterfaceOrModule(reader)
+						? ProbeCounter.count(reader, entryProbePolicy)
+						: null);
+	}
+
+	/**
+	 * Creates a suitable strategy instance for the class or interface described
+	 * by the given reader using a pre-counted {@link ProbeCounter}. Created
+	 * instance must be used only to process the class or interface for which it
+	 * has been created and must be used only once.
+	 *
+	 * @param classId
+	 *            class identifier
+	 * @param reader
+	 *            reader to get information about the class
+	 * @param accessorGenerator
+	 *            accessor to the coverage runtime
+	 * @param counter
+	 *            pre-counted probe summary for interfaces and modules (may be
+	 *            <code>null</code> for non-interface classes)
+	 * @return strategy instance
+	 */
+	public static IProbeArrayStrategy createFor(final long classId,
+			final ClassReader reader,
+			final IExecutionDataAccessorGenerator accessorGenerator,
+			final ProbeCounter counter) {
 
 		final String className = reader.getClassName();
 		final int version = InstrSupport.getMajorVersion(reader);
 
 		if (isInterfaceOrModule(reader)) {
-			final ProbeCounter counter = getProbeCounter(reader);
 			if (counter.getCount() == 0) {
 				return new NoneProbeArrayStrategy();
 			}
@@ -75,10 +125,6 @@ public final class ProbeArrayStrategyFactory {
 	private static boolean isInterfaceOrModule(final ClassReader reader) {
 		return (reader.getAccess()
 				& (Opcodes.ACC_INTERFACE | Opcodes.ACC_MODULE)) != 0;
-	}
-
-	private static ProbeCounter getProbeCounter(final ClassReader reader) {
-		return ProbeCounter.count(reader, EntryProbePolicy.NONE);
 	}
 
 }
