@@ -291,7 +291,7 @@ jobs:
       - name: Build JMH benchmarks smoke check
         if: matrix.arch == 'x86_64'
         run: |
-          ./mvnw -V -B -e package -pl org.jacoco.benchmarks -am -Djacoco.skip=true -DskipTests
+          ./mvnw -V -B -e clean package -pl org.jacoco.benchmarks -am -Djacoco.skip=true -DskipTests
 
   tia-ci:
     name: tia-ci
