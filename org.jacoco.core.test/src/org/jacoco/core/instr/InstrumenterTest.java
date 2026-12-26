@@ -168,7 +168,7 @@ public class InstrumenterTest {
 	@Test
 	public void testInstrumentEntryProbesInterfaceAndAbstractOnlyInterface()
 			throws Exception {
-		// Java 8 interface with <clinit> and non-trivial static method
+		// Java 8 interface with <clinit> and non-trivial default method
 		final ClassWriter itfCw = new ClassWriter(0);
 		itfCw.visit(Opcodes.V1_8,
 				Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE

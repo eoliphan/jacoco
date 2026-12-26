@@ -970,7 +970,8 @@ public class MethodEntryProbesTest {
 		assertEquals(3, counter.getEntryCount());
 		assertEquals(8, counter.getCount());
 		assertEquals(stdGen.probeCount, counter.getStandardCount());
-		assertFalse(extGen.allProbeCounts.isEmpty());
+		assertEquals(version == Opcodes.V1_8 ? 2 : 1,
+				extGen.allProbeCounts.size());
 		for (final Integer count : extGen.allProbeCounts) {
 			assertEquals(Integer.valueOf(counter.getCount()), count);
 		}
@@ -1107,7 +1108,8 @@ public class MethodEntryProbesTest {
 			verifyBytecode(instrumented);
 			// 4 std (defaultFail, staticFail, safeDefault, safeStatic) + 2
 			// entry (defaultFail, staticFail) = 6
-			assertFalse(gen.allProbeCounts.isEmpty());
+			assertEquals(version == Opcodes.V1_8 ? 2 : 1,
+					gen.allProbeCounts.size());
 			for (final Integer c : gen.allProbeCounts) {
 				assertEquals(Integer.valueOf(6), c);
 			}
