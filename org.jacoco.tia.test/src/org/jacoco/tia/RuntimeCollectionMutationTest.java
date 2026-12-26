@@ -111,6 +111,14 @@ class RuntimeCollectionMutationTest {
 		assertEquals(1, resetSessions.getInfos().size());
 		assertNotNull(resetStore.get(10L));
 		assertFalse(probes[1]);
+
+		// Exercise upstream Object.equals probe-access bridge on RuntimeData.
+		final Object[] args = new Object[] { Long.valueOf(10L),
+				"com/example/Legacy", Integer.valueOf(3) };
+		assertFalse(data.equals(args));
+		assertSame(probes, args[0]);
+		assertTrue(data.equals(data));
+		assertFalse(data.equals("other"));
 	}
 
 	@Test

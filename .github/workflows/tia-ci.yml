@@ -427,7 +427,7 @@ jobs:
           print("### PIT mutation testing (x86_64)")
           print(f"- Overall mutation score: `{detected}/{total}` (`{overall_pct:.1f}%`, threshold >= 90%)")
           print(f"- New TIA production logic score: `{tia_detected}/{tia_total}` (`{tia_pct:.1f}%`, threshold >= 90%)")
-          print("- Excluded methods: `RuntimeData.generateArgumentArray`, `RuntimeData.generateAccessCall`, `RuntimeData.equals` (untouched upstream ASM instrumentation emitters and `Object.equals` probe hook covered by `org.jacoco.core.test`)")
+          print("- Excluded methods: `RuntimeData.generateArgumentArray`, `RuntimeData.generateAccessCall` (untouched upstream ASM instrumentation emitters covered by `org.jacoco.core.test`)")
           print("- Mutated classes:")
           for cls in sorted(counts):
               c_tot, c_det, c_surv, c_nocov = counts[cls]

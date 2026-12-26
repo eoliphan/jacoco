@@ -271,11 +271,10 @@
                 <param>*_jcstress</param>
                 <param>*_jcstress_*</param>
               </excludedClasses>
-              <!-- Untouched upstream ASM probe-access emitters and Object.equals probe hook on RuntimeData; covered by org.jacoco.core.test. -->
+              <!-- Untouched upstream ASM probe-access emitters on RuntimeData; covered by org.jacoco.core.test. -->
               <excludedMethods>
                 <param>generateArgumentArray</param>
                 <param>generateAccessCall</param>
-                <param>equals</param>
               </excludedMethods>
               <additionalSources>
                 <param>../org.jacoco.tia/src</param>
