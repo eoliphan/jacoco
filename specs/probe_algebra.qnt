@@ -1,19 +1,24 @@
 // -*- mode: Bluespec; -*-
-// Formal Spec 2 (Issue #28, parent #5):
-// Tail Probe layout [0..N_std-1 | N_std..N_std+M_entry-1], stock single-predecessor
-// Control flow forest backward Coverage inference, standard coverage non-interference,
-// separate Method-entry observation resolution, missing-tail vs zero-hit distinction,
-// and Probe ID meaning-based compatibility (ADR-0001, ADR-0002, ADR-0003, ADR-0010, ADR-0014).
-//
-// Out of scope for #28 (tracked in #29 / #5):
-// Coverage filter composition (ignore, merge, replaceBranches) and Kotlin SMAP fragments.
+// Formal Spec 2 (Issues #28 & #29, parent #5):
+// - #28: Tail Probe layout [0..N_std-1 | N_std..N_std+M_entry-1], stock single-predecessor
+//   Control flow forest backward Coverage inference, standard coverage non-interference,
+//   separate Method-entry observation resolution, missing-tail vs zero-hit distinction,
+//   and Probe ID meaning-based compatibility (ADR-0001, ADR-0002, ADR-0003, ADR-0010, ADR-0014).
+// - #29: Coverage filter composition (ignore, merge, replaceBranches with merges applied
+//   before in-place replacements), static boolean-OR Probe mapping cache equivalence for
+//   binary method and line hits under non-chaining compositions, replacement chaining and
+//   iteration-order analysis, pre-filter Kotlin SMAP cross-class inline fragments, and
+//   STANDARD vs TIA_SAFE filter policies (ADR-0010, ADR-0012, ADR-0014).
 //
 // Tooling: Quint 0.32.0 (CI formal-specs job runs typecheck, test, run --max-samples=10000
-// against the default main module `probe_algebra`; bounded model checking runs with Apalache).
+// against the default main module `probe_algebra`; bounded and inductive model checking
+// run with Apalache).
 
 // Pure domain types, stock single-predecessor Control flow forest analysis,
 // tail Probe layout construction, separate Method-entry observation resolution,
-// Probe ID meaning-based compatibility, and modeled ClassCfg topologies.
+// Probe ID meaning-based compatibility, Coverage filter algebra (ignore, merge,
+// replaceBranches), static boolean-OR ProbeMappingCache, pre-filter Kotlin SMAP
+// fragments, filter policies (STANDARD vs TIA_SAFE), and modeled ClassCfg topologies.
 module probe_algebra_model {
 
   // =========================================================================
@@ -932,6 +937,961 @@ module probe_algebra_model {
   pure def maskTailHits(nStd: int, mEntry: int, hits: ProbeId -> bool): ProbeId -> bool =
     PROBE_ID_UNIVERSE.mapBy(pid => nStd <= pid and pid < nStd + mEntry and hits.get(pid))
 
+  // =========================================================================
+  // 7. Coverage Filter Composition, Static OR Cache, Kotlin SMAP & Policies (#29)
+  // =========================================================================
+
+  // Filter policy distinguishing upstream coverage from TIA evidence (ADR-0012).
+  // PolicyStandard applies all filters including generated-code exclusions
+  // (RecordsFilter, EnumFilter, AnnotationGeneratedFilter).
+  // PolicyTiaSafe suppresses generated-code exclusions so generated methods retain
+  // runtime evidence, while keeping structural compiler filters active.
+  type FilterPolicy =
+    | PolicyStandard
+    | PolicyTiaSafe
+
+  pure val FILTER_POLICIES: Set[FilterPolicy] = Set(PolicyStandard, PolicyTiaSafe)
+
+  // Reference to a specific outgoing branch (0 or 1) of an instruction, matching
+  // Replacements.InstructionBranch.
+  type BranchRef = {
+    insnId: InsnId,
+    branchId: BranchId,
+  }
+
+  // Replacement specification for one instruction's outgoing branches (0..2 branches),
+  // matching Replacements.values() in Instruction.replaceBranches.
+  type InsnReplacement = {
+    hasNew0: bool,
+    src0: Set[BranchRef],
+    hasNew1: bool,
+    src1: Set[BranchRef],
+  }
+
+  pure val NO_REPLACEMENT: InsnReplacement = {
+    hasNew0: false,
+    src0: Set(),
+    hasNew1: false,
+    src1: Set(),
+  }
+
+  pure val IDENTITY_MERGE_REP: InsnId -> InsnId =
+    INSN_UNIVERSE.mapBy(i => i)
+
+  pure val EMPTY_REPLACEMENTS: InsnId -> InsnReplacement =
+    INSN_UNIVERSE.mapBy(_ => NO_REPLACEMENT)
+
+  // Resolved filter operations on a class for a concrete FilterPolicy, modeling the
+  // three IFilterOutput operations recorded in MethodCoverageCalculator:
+  //   - ignored: instructions marked via output.ignore(from, to)
+  //   - mergeRep: disjoint equivalence classes via output.merge(i1, i2), mapping each
+  //     instruction to its unique representative (rep -> rep)
+  //   - replaceTargets / replacements: branch replacements via output.replaceBranches(src, r)
+  type FilterSpec = {
+    ignored: Set[InsnId],
+    mergeRep: InsnId -> InsnId,
+    replaceTargets: Set[InsnId],
+    replacements: InsnId -> InsnReplacement,
+  }
+
+  // Policy-parameterized filter scenario separating structural compiler ignores
+  // (active under both policies) from generated-code ignores (STANDARD only, ADR-0012).
+  type FilterScenario = {
+    filterId: int,
+    commonIgnored: Set[InsnId],
+    generatedOnlyIgnored: Set[InsnId],
+    mergeRep: InsnId -> InsnId,
+    replaceTargets: Set[InsnId],
+    replacements: InsnId -> InsnReplacement,
+    forwardOrder: List[InsnId],
+    reverseOrder: List[InsnId],
+  }
+
+  // Pre-filter Kotlin SMAP line mapping (KotlinSMAP.Mapping) and resolved cross-class
+  // inline target (ClassAnalyzer.calculateFragments).
+  type SmapMapping = {
+    inputClassName: ClassName,
+    inputStartLine: LineNo,
+    repeatCount: int,
+    outputStartLine: LineNo,
+  }
+
+  type SmapTarget = {
+    inputClassName: ClassName,
+    originalLine: LineNo,
+  }
+
+  pure val KOTLIN_INLINE_CALLEE: ClassName = "example/KotlinInlineCallee"
+
+  pure val SMAP_TARGET_UNIVERSE: Set[SmapTarget] = Set(
+    { inputClassName: KOTLIN_INLINE_CALLEE, originalLine: 100 },
+    { inputClassName: KOTLIN_INLINE_CALLEE, originalLine: 101 },
+    { inputClassName: KOTLIN_INLINE_CALLEE, originalLine: 200 }
+  )
+
+  // Per-(instruction, branch) static standard probe sets (static dual of CoveredState).
+  type ProbeSetState = {
+    p0: InsnId -> Set[ProbeId],
+    p1: InsnId -> Set[ProbeId],
+  }
+
+  pure val EMPTY_PROBE_SETS: ProbeSetState = {
+    p0: INSN_UNIVERSE.mapBy(_ => Set()),
+    p1: INSN_UNIVERSE.mapBy(_ => Set()),
+  }
+
+  // Resolve a FilterScenario under a concrete FilterPolicy (STANDARD vs TIA_SAFE).
+  pure def resolveFilterSpec(sc: FilterScenario, policy: FilterPolicy): FilterSpec = {
+    val effIgnored =
+      if (policy == PolicyStandard) sc.commonIgnored.union(sc.generatedOnlyIgnored)
+      else sc.commonIgnored
+    {
+      ignored: effIgnored,
+      mergeRep: sc.mergeRep,
+      replaceTargets: sc.replaceTargets,
+      replacements: sc.replacements,
+    }
+  }
+
+  // Choose the replacement iteration order (forward or reverse permutation of replaceTargets).
+  pure def replacementOrderOf(sc: FilterScenario, reversed: bool): List[InsnId] =
+    if (reversed) sc.reverseOrder else sc.forwardOrder
+
+  // =========================================================================
+  // 7a. Operational Reference Semantics: MethodCoverageCalculator + ClassAnalyzer SMAP
+  // =========================================================================
+
+  // Phase 1: MethodCoverageCalculator.applyMerges()
+  // Merges coveredBranches across every disjoint equivalence class to its representative
+  // AND writes the merged Instruction back to every non-representative member (second loop
+  // of applyMerges, lines 98-101) so subsequent replaceBranches reads merged coverage.
+  pure def applyMergesOperational(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov0: CoveredState
+  ): CoveredState = {
+    c0: INSN_UNIVERSE.mapBy(i =>
+      if (not(cfg.insns.contains(i))) false
+      else cfg.insns.exists(j => fs.mergeRep.get(j) == fs.mergeRep.get(i) and cov0.c0.get(j))
+    ),
+    c1: INSN_UNIVERSE.mapBy(i =>
+      if (not(cfg.insns.contains(i))) false
+      else cfg.insns.exists(j => fs.mergeRep.get(j) == fs.mergeRep.get(i) and cov0.c1.get(j))
+    ),
+  }
+
+  // Evaluate disjunction over a set of (insnId, branchId) references against live `cov`.
+  pure def evalBranchRefs(cov: CoveredState, refs: Set[BranchRef]): bool =
+    refs.exists(br =>
+      if (br.branchId == 0) cov.c0.get(br.insnId)
+      else cov.c1.get(br.insnId)
+    )
+
+  // Single in-place update inside MethodCoverageCalculator.applyReplacements().
+  pure def applySingleReplacementOperational(
+    cov: CoveredState,
+    fs: FilterSpec,
+    u: InsnId
+  ): CoveredState =
+    if (not(fs.replaceTargets.contains(u))) cov
+    else {
+      val r = fs.replacements.get(u)
+      val new0 = r.hasNew0 and evalBranchRefs(cov, r.src0)
+      val new1 = r.hasNew1 and evalBranchRefs(cov, r.src1)
+      {
+        c0: cov.c0.set(u, new0),
+        c1: cov.c1.set(u, new1),
+      }
+    }
+
+  // Phase 2: MethodCoverageCalculator.applyReplacements() over an explicit iteration order.
+  // Each step reads from and mutates `cov` in place, matching HashMap.entrySet() iteration.
+  pure def applyReplacementsOperational(
+    cov1: CoveredState,
+    fs: FilterSpec,
+    order: List[InsnId]
+  ): CoveredState =
+    order.foldl(cov1, (acc, u) => applySingleReplacementOperational(acc, fs, u))
+
+  // Complete operational pipeline (InstructionsBuilder -> applyMerges -> applyReplacements).
+  pure def operationalFilteredCoveredState(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    order: List[InsnId],
+    probes: ProbeId -> bool
+  ): CoveredState = {
+    val cov0 = propagateCoverage(cfg, probes)
+    val cov1 = applyMergesOperational(cfg, fs, cov0)
+    applyReplacementsOperational(cov1, fs, order)
+  }
+
+  // Phase 3: Non-ignored representative instructions contributing to MethodCoverageImpl.
+  // Non-representative merged nodes are added to `ignored` in applyMerges().
+  pure def keptInsns(cfg: ClassCfg, fs: FilterSpec): Set[InsnId] =
+    cfg.insns.filter(i => not(fs.ignored.contains(i)) and fs.mergeRep.get(i) == i)
+
+  pure def effectiveHasBranch0(cfg: ClassCfg, fs: FilterSpec, i: InsnId): bool =
+    if (fs.replaceTargets.contains(i)) fs.replacements.get(i).hasNew0
+    else cfg.b0.get(i) != NoEdge
+
+  pure def effectiveHasBranch1(cfg: ClassCfg, fs: FilterSpec, i: InsnId): bool =
+    if (fs.replaceTargets.contains(i)) fs.replacements.get(i).hasNew1
+    else cfg.b1.get(i) != NoEdge
+
+  pure def filteredInsnCoverageOf(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    i: InsnId
+  ): InsnCoverage = {
+    val has0 = effectiveHasBranch0(cfg, fs, i)
+    val has1 = effectiveHasBranch1(cfg, fs, i)
+    val totalBranches = (if (has0) 1 else 0) + (if (has1) 1 else 0)
+    val cov0 = has0 and cov.c0.get(i)
+    val cov1 = has1 and cov.c1.get(i)
+    val covCount = (if (cov0) 1 else 0) + (if (cov1) 1 else 0)
+    val insnC = if (cov0 or cov1) { missed: 0, covered: 1 } else { missed: 1, covered: 0 }
+    val branchC =
+      if (totalBranches < 2) COUNTER_ZERO
+      else { missed: totalBranches - covCount, covered: covCount }
+    {
+      c0: cov0,
+      c1: cov1,
+      insnCounter: insnC,
+      branchCounter: branchC,
+    }
+  }
+
+  pure def filteredLineCoverageOf(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    scopeKept: Set[InsnId],
+    ln: LineNo
+  ): LineCoverage = {
+    val onLine = scopeKept.filter(i => cfg.insnLine.get(i) == ln)
+    val agg = onLine.fold({ insn: COUNTER_ZERO, br: COUNTER_ZERO }, (acc, i) => {
+      val ic = filteredInsnCoverageOf(cfg, fs, cov, i)
+      {
+        insn: addCounter(acc.insn, ic.insnCounter),
+        br: addCounter(acc.br, ic.branchCounter),
+      }
+    })
+    {
+      insnCounter: agg.insn,
+      branchCounter: agg.br,
+      covered: agg.insn.covered > 0,
+    }
+  }
+
+  pure def filteredLineSummaryOf(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    scopeKept: Set[InsnId]
+  ): Counter =
+    activeLinesOf(cfg, scopeKept).fold(COUNTER_ZERO, (acc, ln) => {
+      val anyCovered = scopeKept.exists(i =>
+        cfg.insnLine.get(i) == ln and filteredInsnCoverageOf(cfg, fs, cov, i).insnCounter.covered > 0
+      )
+      if (anyCovered) addCounter(acc, { missed: 0, covered: 1 })
+      else addCounter(acc, { missed: 1, covered: 0 })
+    })
+
+  pure def filteredMethodSummaryOf(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    m: MethodId
+  ): MethodSummary = {
+    val mKept = keptInsns(cfg, fs).filter(i => cfg.insnMethod.get(i) == m)
+    if (mKept.size() == 0) {
+      {
+        containsCode: false,
+        insnCounter: COUNTER_ZERO,
+        branchCounter: COUNTER_ZERO,
+        lineCounter: COUNTER_ZERO,
+        methodCounter: COUNTER_ZERO,
+        complexityCounter: COUNTER_ZERO,
+      }
+    } else {
+      val agg = mKept.fold({ insn: COUNTER_ZERO, br: COUNTER_ZERO, comp: COUNTER_ZERO }, (acc, i) => {
+        val ic = filteredInsnCoverageOf(cfg, fs, cov, i)
+        {
+          insn: addCounter(acc.insn, ic.insnCounter),
+          br: addCounter(acc.br, ic.branchCounter),
+          comp: addCounter(acc.comp, insnComplexityContribution(ic.branchCounter)),
+        }
+      })
+      val lineC = filteredLineSummaryOf(cfg, fs, cov, mKept)
+      val methodC = if (agg.insn.covered > 0) { missed: 0, covered: 1 } else { missed: 1, covered: 0 }
+      {
+        containsCode: true,
+        insnCounter: agg.insn,
+        branchCounter: agg.br,
+        lineCounter: lineC,
+        methodCounter: methodC,
+        complexityCounter: addCounter(agg.comp, methodC),
+      }
+    }
+  }
+
+  pure def filteredClassSummaryOf(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState
+  ): ClassSummary = {
+    val kept = keptInsns(cfg, fs)
+    val execM = cfg.methods.filter(m => kept.exists(i => cfg.insnMethod.get(i) == m))
+    val agg = execM.fold(
+      { insn: COUNTER_ZERO, br: COUNTER_ZERO, meth: COUNTER_ZERO, comp: COUNTER_ZERO },
+      (acc, m) => {
+        val ms = filteredMethodSummaryOf(cfg, fs, cov, m)
+        {
+          insn: addCounter(acc.insn, ms.insnCounter),
+          br: addCounter(acc.br, ms.branchCounter),
+          meth: addCounter(acc.meth, ms.methodCounter),
+          comp: addCounter(acc.comp, ms.complexityCounter),
+        }
+      }
+    )
+    val lineC = filteredLineSummaryOf(cfg, fs, cov, kept)
+    val classC =
+      if (execM.size() == 0) COUNTER_ZERO
+      else if (agg.meth.covered > 0) { missed: 0, covered: 1 }
+      else { missed: 1, covered: 0 }
+    {
+      insnCounter: agg.insn,
+      branchCounter: agg.br,
+      lineCounter: lineC,
+      methodCounter: agg.meth,
+      complexityCounter: agg.comp,
+      classCounter: classC,
+    }
+  }
+
+  // Full per-element filtered standard coverage equality across two (probes, order) pairs.
+  pure def perElementFilteredCoverageEqual(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    covA: CoveredState,
+    covB: CoveredState
+  ): bool = {
+    val kept = keptInsns(cfg, fs)
+    and {
+      kept.forall(i => filteredInsnCoverageOf(cfg, fs, covA, i) == filteredInsnCoverageOf(cfg, fs, covB, i)),
+      LINE_UNIVERSE.forall(ln =>
+        filteredLineCoverageOf(cfg, fs, covA, kept, ln) == filteredLineCoverageOf(cfg, fs, covB, kept, ln)
+      ),
+      cfg.methods.forall(m => {
+        val mKept = kept.filter(i => cfg.insnMethod.get(i) == m)
+        and {
+          filteredMethodSummaryOf(cfg, fs, covA, m) == filteredMethodSummaryOf(cfg, fs, covB, m),
+          LINE_UNIVERSE.forall(ln =>
+            filteredLineCoverageOf(cfg, fs, covA, mKept, ln) == filteredLineCoverageOf(cfg, fs, covB, mKept, ln)
+          ),
+        }
+      }),
+      filteredClassSummaryOf(cfg, fs, covA) == filteredClassSummaryOf(cfg, fs, covB),
+    }
+  }
+
+  // Operational binary hit queries for TIA equivalence (AC2).
+  pure def operationalInsnHit(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    i: InsnId
+  ): bool =
+    keptInsns(cfg, fs).contains(i) and filteredInsnCoverageOf(cfg, fs, cov, i).insnCounter.covered > 0
+
+  pure def operationalMethodHit(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    m: MethodId
+  ): bool =
+    keptInsns(cfg, fs).exists(i =>
+      cfg.insnMethod.get(i) == m and filteredInsnCoverageOf(cfg, fs, cov, i).insnCounter.covered > 0
+    )
+
+  pure def operationalClassLineHit(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    ln: LineNo
+  ): bool =
+    keptInsns(cfg, fs).exists(i =>
+      cfg.insnLine.get(i) == ln and filteredInsnCoverageOf(cfg, fs, cov, i).insnCounter.covered > 0
+    )
+
+  pure def operationalMethodLineHit(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    cov: CoveredState,
+    m: MethodId,
+    ln: LineNo
+  ): bool =
+    keptInsns(cfg, fs).exists(i =>
+      cfg.insnMethod.get(i) == m and
+      cfg.insnLine.get(i) == ln and
+      filteredInsnCoverageOf(cfg, fs, cov, i).insnCounter.covered > 0
+    )
+
+  // Operational pre-filter Kotlin SMAP cross-class inline fragments (AC4, ClassAnalyzer.java:136,150-171).
+  // Computed BEFORE filter.filter() / MethodCoverageCalculator; skips self-identity mappings.
+  pure def smapMatchingInsns(
+    cfg: ClassCfg,
+    smaps: Set[SmapMapping],
+    target: SmapTarget
+  ): Set[InsnId] =
+    cfg.insns.filter(i => {
+      val ln = cfg.insnLine.get(i)
+      ln != UNKNOWN_LINE and smaps.exists(mp => and {
+        not(mp.inputClassName == cfg.className and mp.inputStartLine == mp.outputStartLine),
+        mp.inputClassName == target.inputClassName,
+        mp.outputStartLine <= ln,
+        ln <= mp.outputStartLine + mp.repeatCount - 1,
+        mp.inputStartLine + (ln - mp.outputStartLine) == target.originalLine,
+      })
+    })
+
+  pure def operationalPreFilterSmapHit(
+    cfg: ClassCfg,
+    smaps: Set[SmapMapping],
+    probes: ProbeId -> bool,
+    target: SmapTarget
+  ): bool = {
+    val preCov = propagateCoverage(cfg, probes)
+    smapMatchingInsns(cfg, smaps, target).exists(i => preCov.c0.get(i) or preCov.c1.get(i))
+  }
+
+  // =========================================================================
+  // 7b. Static Boolean-OR Probe Mapping Cache (purely static; never reads `probes`)
+  // =========================================================================
+
+  pure def evalTargetProbeSets(target: BranchTarget, ps: ProbeSetState): Set[ProbeId] =
+    match target {
+      | NoEdge => Set()
+      | EdgeToProbe(pid) => Set(pid)
+      | EdgeToInsn(dst) => ps.p0.get(dst).union(ps.p1.get(dst))
+    }
+
+  pure def propagateProbeStep(cfg: ClassCfg, ps: ProbeSetState): ProbeSetState = {
+    p0: INSN_UNIVERSE.mapBy(i => evalTargetProbeSets(cfg.b0.get(i), ps)),
+    p1: INSN_UNIVERSE.mapBy(i => evalTargetProbeSets(cfg.b1.get(i), ps)),
+  }
+
+  pure def propagateProbeSets(cfg: ClassCfg): ProbeSetState =
+    List(1, 2, 3, 4).foldl(EMPTY_PROBE_SETS, (acc, _) =>
+      propagateProbeStep(cfg, acc)
+    )
+
+  // Static Phase 1: merge probe sets across each equivalence class (including non-representatives).
+  pure def staticApplyMerges(cfg: ClassCfg, ps0: ProbeSetState, fs: FilterSpec): ProbeSetState = {
+    p0: INSN_UNIVERSE.mapBy(i =>
+      if (not(cfg.insns.contains(i))) Set()
+      else cfg.insns.fold(Set(), (acc, j) =>
+        if (fs.mergeRep.get(j) == fs.mergeRep.get(i)) acc.union(ps0.p0.get(j)) else acc
+      )
+    ),
+    p1: INSN_UNIVERSE.mapBy(i =>
+      if (not(cfg.insns.contains(i))) Set()
+      else cfg.insns.fold(Set(), (acc, j) =>
+        if (fs.mergeRep.get(j) == fs.mergeRep.get(i)) acc.union(ps0.p1.get(j)) else acc
+      )
+    ),
+  }
+
+  pure def evalBranchRefProbeSets(ps: ProbeSetState, refs: Set[BranchRef]): Set[ProbeId] =
+    refs.fold(Set(), (acc, br) =>
+      acc.union(if (br.branchId == 0) ps.p0.get(br.insnId) else ps.p1.get(br.insnId))
+    )
+
+  // Static Phase 2: simultaneous (order-independent) replacement evaluation against post-merge `ps1`.
+  // Exact for all non-chaining filter compositions (isNonChainingFilter(fs)).
+  pure def staticApplyReplacements(ps1: ProbeSetState, fs: FilterSpec): ProbeSetState = {
+    p0: INSN_UNIVERSE.mapBy(i =>
+      if (not(fs.replaceTargets.contains(i))) ps1.p0.get(i)
+      else {
+        val r = fs.replacements.get(i)
+        if (r.hasNew0) evalBranchRefProbeSets(ps1, r.src0) else Set()
+      }
+    ),
+    p1: INSN_UNIVERSE.mapBy(i =>
+      if (not(fs.replaceTargets.contains(i))) ps1.p1.get(i)
+      else {
+        val r = fs.replacements.get(i)
+        if (r.hasNew1) evalBranchRefProbeSets(ps1, r.src1) else Set()
+      }
+    ),
+  }
+
+  pure def staticFilteredProbeSetsFrom(
+    cfg: ClassCfg,
+    ps0: ProbeSetState,
+    fs: FilterSpec
+  ): ProbeSetState = {
+    val ps1 = staticApplyMerges(cfg, ps0, fs)
+    staticApplyReplacements(ps1, fs)
+  }
+
+  pure def staticFilteredProbeSets(cfg: ClassCfg, fs: FilterSpec): ProbeSetState =
+    staticFilteredProbeSetsFrom(cfg, propagateProbeSets(cfg), fs)
+
+  pure def cachedInsnProbesForKept(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    ps2: ProbeSetState,
+    kept: Set[InsnId],
+    i: InsnId
+  ): Set[ProbeId] =
+    if (not(kept.contains(i))) Set()
+    else {
+      val s0 = if (effectiveHasBranch0(cfg, fs, i)) ps2.p0.get(i) else Set()
+      val s1 = if (effectiveHasBranch1(cfg, fs, i)) ps2.p1.get(i) else Set()
+      s0.union(s1)
+    }
+
+  pure def cachedInsnProbes(cfg: ClassCfg, fs: FilterSpec, ps2: ProbeSetState, i: InsnId): Set[ProbeId] =
+    cachedInsnProbesForKept(cfg, fs, ps2, keptInsns(cfg, fs), i)
+
+  pure def unionInsnProbes(insnProbes: InsnId -> Set[ProbeId], subset: Set[InsnId]): Set[ProbeId] =
+    subset.fold(Set(), (acc, i) => acc.union(insnProbes.get(i)))
+
+  pure def cachedMethodProbes(cfg: ClassCfg, fs: FilterSpec, ps2: ProbeSetState, m: MethodId): Set[ProbeId] = {
+    val kept = keptInsns(cfg, fs)
+    kept.fold(Set(), (acc, i) =>
+      if (cfg.insnMethod.get(i) == m) acc.union(cachedInsnProbesForKept(cfg, fs, ps2, kept, i)) else acc
+    )
+  }
+
+  pure def cachedClassLineProbes(cfg: ClassCfg, fs: FilterSpec, ps2: ProbeSetState, ln: LineNo): Set[ProbeId] = {
+    val kept = keptInsns(cfg, fs)
+    kept.fold(Set(), (acc, i) =>
+      if (cfg.insnLine.get(i) == ln) acc.union(cachedInsnProbesForKept(cfg, fs, ps2, kept, i)) else acc
+    )
+  }
+
+  pure def cachedMethodLineProbes(
+    cfg: ClassCfg,
+    fs: FilterSpec,
+    ps2: ProbeSetState,
+    m: MethodId,
+    ln: LineNo
+  ): Set[ProbeId] = {
+    val kept = keptInsns(cfg, fs)
+    kept.fold(Set(), (acc, i) =>
+      if (cfg.insnMethod.get(i) == m and cfg.insnLine.get(i) == ln)
+        acc.union(cachedInsnProbesForKept(cfg, fs, ps2, kept, i))
+      else acc
+    )
+  }
+
+  // Static pre-filter Kotlin SMAP fragment probe set (built from pre-filter `ps0`, independent of `fs` and policy).
+  pure def cachedSmapProbesFrom(
+    cfg: ClassCfg,
+    ps0: ProbeSetState,
+    smaps: Set[SmapMapping],
+    target: SmapTarget
+  ): Set[ProbeId] =
+    smapMatchingInsns(cfg, smaps, target).fold(Set(), (acc, i) =>
+      acc.union(ps0.p0.get(i)).union(ps0.p1.get(i))
+    )
+
+  pure def cachedSmapProbes(cfg: ClassCfg, smaps: Set[SmapMapping], target: SmapTarget): Set[ProbeId] =
+    cachedSmapProbesFrom(cfg, propagateProbeSets(cfg), smaps, target)
+
+  // Evaluate a cached static boolean-OR probe set against a probe hit vector.
+  pure def evalProbeSet(probes: ProbeId -> bool, pids: Set[ProbeId]): bool =
+    pids.exists(pid => probes.get(pid))
+
+  // Policy-aware cache compatibility predicate (AC5, ADR-0010, ADR-0012, ADR-0014):
+  // STANDARD and TIA_SAFE entries can NEVER be conflated or reused across policies.
+  pure def cacheEntryCompatible(
+    cacheLayout: ProbeLayout,
+    cachePolicy: FilterPolicy,
+    queryLayout: ProbeLayout,
+    queryPolicy: FilterPolicy
+  ): bool = and {
+    cachePolicy == queryPolicy,
+    compatibleForStandardPrefix(cacheLayout, queryLayout),
+  }
+
+  // =========================================================================
+  // 7c. Non-Chaining Sufficient Restriction and Filter Well-Formedness (AC3)
+  // =========================================================================
+
+  pure def readsOfReplacement(r: InsnReplacement): Set[InsnId] = {
+    val r0 = if (r.hasNew0) r.src0.map(br => br.insnId) else Set()
+    val r1 = if (r.hasNew1) r.src1.map(br => br.insnId) else Set()
+    r0.union(r1)
+  }
+
+  // Sufficient restriction for order-independence and exact static boolean-OR caching:
+  // No replaced instruction `u` in `replaceTargets` reads another distinct replaced
+  // instruction `v != u` in `replaceTargets`. Self-reads (`u -> u`) are safe because
+  // `u` is visited once and reads its pre-replacement value before overwriting `u`.
+  pure def isNonChainingFilter(fs: FilterSpec): bool =
+    fs.replaceTargets.forall(u =>
+      readsOfReplacement(fs.replacements.get(u)).exclude(Set(u)).intersect(fs.replaceTargets) == Set()
+    )
+
+  pure def listElements(xs: List[InsnId]): Set[InsnId] =
+    xs.foldl(Set(), (acc, x) => acc.union(Set(x)))
+
+  pure def isValidReplacementOrder(targets: Set[InsnId], order: List[InsnId]): bool = and {
+    order.length() == targets.size(),
+    listElements(order) == targets,
+  }
+
+  pure def isValidFilterSpec(cfg: ClassCfg, fs: FilterSpec): bool = and {
+    fs.ignored.subseteq(cfg.insns),
+    fs.replaceTargets.subseteq(cfg.insns),
+    // Merge partition: per-method, idempotent representative (`mergeRep[rep] == rep`).
+    cfg.insns.forall(i => {
+      val rep = fs.mergeRep.get(i)
+      and {
+        cfg.insns.contains(rep),
+        cfg.insnMethod.get(rep) == cfg.insnMethod.get(i),
+        fs.mergeRep.get(rep) == rep,
+      }
+    }),
+    INSN_UNIVERSE.forall(i =>
+      not(cfg.insns.contains(i)) implies (fs.mergeRep.get(i) == i)
+    ),
+    // Every replacement BranchRef targets a valid instruction in the same method with branchId in {0, 1}.
+    fs.replaceTargets.forall(u => {
+      val r = fs.replacements.get(u)
+      val allRefs = r.src0.union(r.src1)
+      allRefs.forall(br => and {
+        cfg.insns.contains(br.insnId),
+        cfg.insnMethod.get(br.insnId) == cfg.insnMethod.get(u),
+        br.branchId == 0 or br.branchId == 1,
+      })
+    }),
+  }
+
+  // =========================================================================
+  // 7d. Modeled Filter Scenarios (Non-Chaining + Chaining) and Kotlin SMAP Tables
+  // =========================================================================
+
+  // Non-chaining filter IDs exercised by the main `probe_algebra` state machine:
+  //   0: No filters (baseline stock #28 parity)
+  //   1: Structural ignore + generated-code policy ignore (Records/Enum/@Generated, STANDARD vs TIA_SAFE)
+  //   2: Disjoint merge equivalence classes (FinallyFilter)
+  //   3: Merge before non-chaining multi-target replaceBranches + generated-code policy ignore
+  //   4: Pre-filter Kotlin SMAP cross-class inline fragments + KotlinInlineFilter ignore
+  //   5: Multi-target non-chaining replaceBranches with shared read target (KotlinSafeCallOperatorFilter)
+  pure val FILTER_IDS: Set[int] = Set(0, 1, 2, 3, 4, 5)
+
+  pure def validFilterIds(cfg: ClassCfg): Set[int] =
+    if (cfg.cfgId == 0 or cfg.cfgId == 1) Set(0)
+    else if (cfg.cfgId == 2) Set(0, 1, 2, 4)
+    else if (cfg.cfgId == 3) Set(0, 1, 2, 3, 4, 5)
+    else Set(0, 1, 3, 4)
+
+  pure val filterScenarioNone: FilterScenario = {
+    filterId: 0,
+    commonIgnored: Set(),
+    generatedOnlyIgnored: Set(),
+    mergeRep: IDENTITY_MERGE_REP,
+    replaceTargets: Set(),
+    replacements: EMPTY_REPLACEMENTS,
+    forwardOrder: List(),
+    reverseOrder: List(),
+  }
+
+  pure def filterScenarioById(cfg: ClassCfg, fid: int): FilterScenario =
+    if (fid == 0) {
+      filterScenarioNone
+    } else if (fid == 1) {
+      // Structural ignore in m0 + generated-code ignore on m1 (STANDARD only; retained in TIA_SAFE).
+      if (cfg.cfgId == 2) {
+        {
+          filterId: 1,
+          commonIgnored: Set(2),
+          generatedOnlyIgnored: Set(3),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      } else if (cfg.cfgId == 3) {
+        {
+          filterId: 1,
+          commonIgnored: Set(3),
+          generatedOnlyIgnored: Set(4),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      } else {
+        // cfgId == 4: shared line 20 across m0 (i1) and m1 (i2); i1 ignored structurally, m1 (i2) generated-only.
+        {
+          filterId: 1,
+          commonIgnored: Set(1),
+          generatedOnlyIgnored: Set(2),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      }
+    } else if (fid == 2) {
+      // FinallyFilter-style disjoint equivalence-class merge.
+      if (cfg.cfgId == 2) {
+        {
+          filterId: 2,
+          commonIgnored: Set(0),
+          generatedOnlyIgnored: Set(),
+          mergeRep: IDENTITY_MERGE_REP.set(2, 1),
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      } else {
+        // cfgId == 3: merge duplicate finally copy i3 (line 30, probe 2) into representative i2 (line 20, probe 1).
+        {
+          filterId: 2,
+          commonIgnored: Set(),
+          generatedOnlyIgnored: Set(),
+          mergeRep: IDENTITY_MERGE_REP.set(3, 2),
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      }
+    } else if (fid == 3) {
+      // Merge applied BEFORE non-chaining multi-target replaceBranches + STANDARD/TIA_SAFE policy.
+      if (cfg.cfgId == 3) {
+        // Phase 1: merge i3 into i2 (both i2 and i3 get p1 | p2; i3 becomes ignored).
+        // Phase 2: D = {0, 1}.
+        //   u = 0 reads merged non-representative (3, 0) -> requires merge BEFORE replaceBranches!
+        //   u = 1 self-reads (1, 1) dropping branch 0 (ExhaustiveSwitchFilter / KotlinWhenFilter).
+        //   Non-chaining: Reads(0)\{0} = {3} not in D; Reads(1)\{1} = {} not in D.
+        val r0: InsnReplacement = {
+          hasNew0: true,
+          src0: Set({ insnId: 3, branchId: 0 }),
+          hasNew1: false,
+          src1: Set(),
+        }
+        val r1: InsnReplacement = {
+          hasNew0: true,
+          src0: Set({ insnId: 1, branchId: 1 }),
+          hasNew1: false,
+          src1: Set(),
+        }
+        {
+          filterId: 3,
+          commonIgnored: Set(),
+          generatedOnlyIgnored: Set(4),
+          mergeRep: IDENTITY_MERGE_REP.set(3, 2),
+          replaceTargets: Set(0, 1),
+          replacements: EMPTY_REPLACEMENTS.set(0, r0).set(1, r1),
+          forwardOrder: List(0, 1),
+          reverseOrder: List(1, 0),
+        }
+      } else {
+        // cfgId == 4: D = {0, 2} across m0 and m1; i0 reads ignored i1 and self; i2 self-reads branch 1.
+        val r0: InsnReplacement = {
+          hasNew0: true,
+          src0: Set({ insnId: 0, branchId: 0 }, { insnId: 1, branchId: 0 }),
+          hasNew1: true,
+          src1: Set({ insnId: 0, branchId: 1 }),
+        }
+        val r2: InsnReplacement = {
+          hasNew0: true,
+          src0: Set({ insnId: 2, branchId: 1 }),
+          hasNew1: false,
+          src1: Set(),
+        }
+        {
+          filterId: 3,
+          commonIgnored: Set(1),
+          generatedOnlyIgnored: Set(),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(0, 2),
+          replacements: EMPTY_REPLACEMENTS.set(0, r0).set(2, r2),
+          forwardOrder: List(0, 2),
+          reverseOrder: List(2, 0),
+        }
+      }
+    } else if (fid == 4) {
+      // KotlinInlineFilter: ignores all inlined instructions at output line >= 20, while
+      // pre-filter KotlinSMAP fragments still capture cross-class inline evidence (AC4).
+      if (cfg.cfgId == 2) {
+        {
+          filterId: 4,
+          commonIgnored: Set(2),
+          generatedOnlyIgnored: Set(),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      } else if (cfg.cfgId == 3) {
+        val r1: InsnReplacement = {
+          hasNew0: true,
+          src0: Set({ insnId: 1, branchId: 1 }),
+          hasNew1: false,
+          src1: Set(),
+        }
+        {
+          filterId: 4,
+          commonIgnored: Set(2, 3, 4),
+          generatedOnlyIgnored: Set(),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(1),
+          replacements: EMPTY_REPLACEMENTS.set(1, r1),
+          forwardOrder: List(1),
+          reverseOrder: List(1),
+        }
+      } else {
+        // cfgId == 4: both i1 (m0, line 20) and i2 (m1, line 20) are inlined from KotlinInlineCallee.
+        {
+          filterId: 4,
+          commonIgnored: Set(1, 2),
+          generatedOnlyIgnored: Set(),
+          mergeRep: IDENTITY_MERGE_REP,
+          replaceTargets: Set(),
+          replacements: EMPTY_REPLACEMENTS,
+          forwardOrder: List(),
+          reverseOrder: List(),
+        }
+      }
+    } else {
+      // fid == 5 (cfgId == 3): KotlinSafeCallOperatorFilter-style safe-call chain where
+      // two replaced instructions (i0, i1) each self-read and share non-replaced nullTarget i3.
+      val r0: InsnReplacement = {
+        hasNew0: true,
+        src0: Set({ insnId: 0, branchId: 0 }),
+        hasNew1: true,
+        src1: Set({ insnId: 3, branchId: 0 }),
+      }
+      val r1: InsnReplacement = {
+        hasNew0: true,
+        src0: Set({ insnId: 1, branchId: 1 }),
+        hasNew1: true,
+        src1: Set({ insnId: 3, branchId: 0 }),
+      }
+      {
+        filterId: 5,
+        commonIgnored: Set(),
+        generatedOnlyIgnored: Set(4),
+        mergeRep: IDENTITY_MERGE_REP,
+        replaceTargets: Set(0, 1),
+        replacements: EMPTY_REPLACEMENTS.set(0, r0).set(1, r1),
+        forwardOrder: List(0, 1),
+        reverseOrder: List(1, 0),
+      }
+    }
+
+  // Kotlin SMAP table for a given (cfg, filterId). Non-empty for filterId == 4.
+  // Includes a self-identity mapping (which ClassAnalyzer.calculateFragments must skip)
+  // plus cross-class inline mappings to KOTLIN_INLINE_CALLEE.
+  pure def smapMappingsFor(cfg: ClassCfg, fid: int): Set[SmapMapping] =
+    if (fid != 4) {
+      Set()
+    } else if (cfg.cfgId == 2 or cfg.cfgId == 4) {
+      Set(
+        { inputClassName: cfg.className, inputStartLine: 10, repeatCount: 1, outputStartLine: 10 },
+        { inputClassName: KOTLIN_INLINE_CALLEE, inputStartLine: 100, repeatCount: 1, outputStartLine: 20 }
+      )
+    } else if (cfg.cfgId == 3) {
+      Set(
+        { inputClassName: cfg.className, inputStartLine: 10, repeatCount: 1, outputStartLine: 10 },
+        { inputClassName: KOTLIN_INLINE_CALLEE, inputStartLine: 100, repeatCount: 2, outputStartLine: 20 },
+        { inputClassName: KOTLIN_INLINE_CALLEE, inputStartLine: 200, repeatCount: 1, outputStartLine: 30 }
+      )
+    } else {
+      Set()
+    }
+
+  // =========================================================================
+  // 7e. Explicit Chaining Replacement Scenarios (AC3 & AC6 Upstream Audit)
+  // =========================================================================
+
+  // Chain A (Order-sensitive upstream cross-filter composition on cfgId = 3):
+  // Models StringSwitchFilter (ASTORE i0 reading switch (i1, 0), jump (i3, 0), case (i2, 0),
+  // ignoring i1..i3) composed with ExhaustiveSwitchFilter / KotlinWhenFilter
+  // (ignoreDefaultBranch on switch i1, shifting old branch (i1, 1) into new branch (i1, 0)).
+  // Violates isNonChainingFilter (i0 -> i1, both in D = {0, 1}).
+  // Under p0=true, p1=false, p2=false:
+  //   - order [0, 1] yields i0=false, line 10=false, m0=false;
+  //   - order [1, 0] yields i0=true,  line 10=true,  m0=true!
+  pure val chainUpstreamStringSwitchExhaustive: FilterSpec = {
+    val rAstore: InsnReplacement = {
+      hasNew0: true,
+      src0: Set({ insnId: 1, branchId: 0 }, { insnId: 3, branchId: 0 }),
+      hasNew1: true,
+      src1: Set({ insnId: 2, branchId: 0 }),
+    }
+    val rSwitchIgnoreDefault: InsnReplacement = {
+      hasNew0: true,
+      src0: Set({ insnId: 1, branchId: 1 }),
+      hasNew1: false,
+      src1: Set(),
+    }
+    {
+      ignored: Set(1, 2, 3),
+      mergeRep: IDENTITY_MERGE_REP,
+      replaceTargets: Set(0, 1),
+      replacements: EMPTY_REPLACEMENTS.set(0, rAstore).set(1, rSwitchIgnoreDefault),
+    }
+  }
+
+  // Chain B (Mutual replacement cycle on cfgId = 3: i0 <-> i1, D = {0, 1}):
+  // i0 reads (i1, 1); i1 reads (i0, 0). Neither order equals simultaneous static OR.
+  pure val chainMutualCycle: FilterSpec = {
+    val r0: InsnReplacement = {
+      hasNew0: true,
+      src0: Set({ insnId: 1, branchId: 1 }),
+      hasNew1: false,
+      src1: Set(),
+    }
+    val r1: InsnReplacement = {
+      hasNew0: true,
+      src0: Set({ insnId: 0, branchId: 0 }),
+      hasNew1: false,
+      src1: Set(),
+    }
+    {
+      ignored: Set(2, 3),
+      mergeRep: IDENTITY_MERGE_REP,
+      replaceTargets: Set(0, 1),
+      replacements: EMPTY_REPLACEMENTS.set(0, r0).set(1, r1),
+    }
+  }
+
+  // Chain C (Benign idempotent upstream overlap on cfgId = 3):
+  // Models StringSwitchFilter (i0 = ASTORE) + KotlinWhenStringFilter (i1 = switch) on a
+  // single-hashCode Kotlin string `when`: both replace with branch 0 = (i1, 0) | (i3, 0),
+  // branch 1 = (i2, 0). Violates strict isNonChainingFilter (i0 -> i1), yet both orders
+  // agree by OR idempotence ((a | b) | b = a | b), showing non-chaining is sufficient
+  // rather than strictly necessary.
+  pure val chainUpstreamIdempotentOverlap: FilterSpec = {
+    val rBoth: InsnReplacement = {
+      hasNew0: true,
+      src0: Set({ insnId: 1, branchId: 0 }, { insnId: 3, branchId: 0 }),
+      hasNew1: true,
+      src1: Set({ insnId: 2, branchId: 0 }),
+    }
+    {
+      ignored: Set(1, 2, 3),
+      mergeRep: IDENTITY_MERGE_REP,
+      replaceTargets: Set(0, 1),
+      replacements: EMPTY_REPLACEMENTS.set(0, rBoth).set(1, rBoth),
+    }
+  }
+
 }
 
 // ===========================================================================
@@ -942,7 +1902,7 @@ module probe_algebra {
   import probe_algebra_model.*
 
   // =========================================================================
-  // 7. State Variables and Transitions
+  // 8. State Variables and Transitions
   // =========================================================================
 
   var cfgId: int
@@ -952,6 +1912,10 @@ module probe_algebra {
   var tailPresent: bool
   var tailHits: ProbeId -> bool
   var peerKind: PeerKind
+  var filterId: int
+  var filterPolicy: FilterPolicy
+  var cachePolicy: FilterPolicy
+  var replOrderRev: bool
 
   // Derived views of current state.
   val obs: ExecutionObservation = {
@@ -964,6 +1928,10 @@ module probe_algebra {
   val baselineLayout: ProbeLayout = buildBaselineLayout(currentCfg)
   val extendedLayout: ProbeLayout = buildLayoutForMode(currentCfg, tailMode)
   val peerLayout: ProbeLayout = buildPeerLayout(currentCfg, extendedLayout, peerKind)
+  val currentFilterScenario: FilterScenario = filterScenarioById(currentCfg, filterId)
+  val currentFilterSpec: FilterSpec = resolveFilterSpec(currentFilterScenario, filterPolicy)
+  val currentReplOrder: List[InsnId] = replacementOrderOf(currentFilterScenario, replOrderRev)
+  val currentSmaps: Set[SmapMapping] = smapMappingsFor(currentCfg, filterId)
 
   val baselineProbeVector: ProbeId -> bool =
     baselineProbeVectorOf(currentCfg, obs)
@@ -981,7 +1949,12 @@ module probe_algebra {
     tailPresent.in(Set(false, true)),
     tailHits.in(PROBE_ID_UNIVERSE.setOfMaps(Set(false, true))),
     peerKind.in(PEER_KINDS),
+    filterId.in(FILTER_IDS),
+    filterPolicy.in(FILTER_POLICIES),
+    cachePolicy.in(FILTER_POLICIES),
+    replOrderRev.in(Set(false, true)),
     tailMode.in(validTailModes(cfgById(cfgId))),
+    filterId.in(validFilterIds(cfgById(cfgId))),
     (not(execPresent) or tailOrderForMode(tailMode).length() == 0) implies not(tailPresent),
   }
 
@@ -992,6 +1965,10 @@ module probe_algebra {
     val mEntry = tailOrderForMode(tMode).length()
     nondet tAvail = Set(false, true).oneOf()
     nondet pk = PEER_KINDS.oneOf()
+    nondet fid = validFilterIds(cfg).oneOf()
+    nondet fPol = FILTER_POLICIES.oneOf()
+    nondet cPol = FILTER_POLICIES.oneOf()
+    nondet rev = Set(false, true).oneOf()
     all {
       cfgId' = cid,
       tailMode' = tMode,
@@ -1000,6 +1977,10 @@ module probe_algebra {
       tailPresent' = (tAvail and mEntry > 0),
       tailHits' = ZERO_TAIL_HITS,
       peerKind' = pk,
+      filterId' = fid,
+      filterPolicy' = fPol,
+      cachePolicy' = cPol,
+      replOrderRev' = rev,
     }
   }
 
@@ -1019,6 +2000,10 @@ module probe_algebra {
         tailPresent' = tailPresent,
         tailHits' = tailHits,
         peerKind' = peerKind,
+        filterId' = filterId,
+        filterPolicy' = filterPolicy,
+        cachePolicy' = cachePolicy,
+        replOrderRev' = replOrderRev,
       }
     }
   }
@@ -1040,12 +2025,16 @@ module probe_algebra {
         tailPresent' = tailPresent,
         tailHits' = tailHits.set(pid, true),
         peerKind' = peerKind,
+        filterId' = filterId,
+        filterPolicy' = filterPolicy,
+        cachePolicy' = cachePolicy,
+        replOrderRev' = replOrderRev,
       }
     }
   }
 
   // Action 3: Hold the CFG and standard hit prefix FIXED, and vary the tail layout,
-  // tail presence, and tail hit vector arbitrarily (directly exercises AC3).
+  // tail presence, and tail hit vector arbitrarily (directly exercises #28 AC3).
   action varyTailKeepingStandardFixed: bool = {
     val cfg = currentCfg
     nondet newMode = validTailModes(cfg).oneOf()
@@ -1060,6 +2049,10 @@ module probe_algebra {
       tailPresent' = (execPresent and newTailPresent and newMEntry > 0),
       tailHits' = maskTailHits(cfg.nStd, newMEntry, rawTailHits),
       peerKind' = peerKind,
+      filterId' = filterId,
+      filterPolicy' = filterPolicy,
+      cachePolicy' = cachePolicy,
+      replOrderRev' = replOrderRev,
     }
   }
 
@@ -1077,10 +2070,14 @@ module probe_algebra {
       tailPresent' = (newExecPresent and newTailPresent and mEntry > 0),
       tailHits' = ZERO_TAIL_HITS,
       peerKind' = peerKind,
+      filterId' = filterId,
+      filterPolicy' = filterPolicy,
+      cachePolicy' = cachePolicy,
+      replOrderRev' = replOrderRev,
     }
   }
 
-  // Action 5: Select a peer layout to check Probe ID meaning-based compatibility (AC6).
+  // Action 5: Select a peer layout to check Probe ID meaning-based compatibility (#28 AC6).
   action selectPeerLayout: bool = {
     nondet pk = PEER_KINDS.oneOf()
     all {
@@ -1091,10 +2088,38 @@ module probe_algebra {
       tailPresent' = tailPresent,
       tailHits' = tailHits,
       peerKind' = pk,
+      filterId' = filterId,
+      filterPolicy' = filterPolicy,
+      cachePolicy' = cachePolicy,
+      replOrderRev' = replOrderRev,
     }
   }
 
-  // Action 6: Switch to another CFG topology to explore all (N_std, M_entry) quadrants.
+  // Action 6: Vary filter scenario, filter policy (STANDARD vs TIA_SAFE), cache policy,
+  // and replacement iteration order while holding CFG and execution observations fixed (#29).
+  action varyFilterPolicyAndOrder: bool = {
+    val cfg = currentCfg
+    nondet newFid = validFilterIds(cfg).oneOf()
+    nondet newFPol = FILTER_POLICIES.oneOf()
+    nondet newCPol = FILTER_POLICIES.oneOf()
+    nondet newRev = Set(false, true).oneOf()
+    all {
+      cfgId' = cfgId,
+      tailMode' = tailMode,
+      execPresent' = execPresent,
+      stdHits' = stdHits,
+      tailPresent' = tailPresent,
+      tailHits' = tailHits,
+      peerKind' = peerKind,
+      filterId' = newFid,
+      filterPolicy' = newFPol,
+      cachePolicy' = newCPol,
+      replOrderRev' = newRev,
+    }
+  }
+
+  // Action 7: Switch to another CFG topology to explore all (N_std, M_entry) quadrants
+  // and all filter/policy/order combinations.
   action switchClassTopology: bool = {
     nondet newCid = CFG_IDS.oneOf()
     val cfg = cfgById(newCid)
@@ -1104,6 +2129,10 @@ module probe_algebra {
     nondet newTailPresent = Set(false, true).oneOf()
     nondet rawTailHits = PROBE_ID_UNIVERSE.setOfMaps(Set(false, true)).oneOf()
     nondet newPeer = PEER_KINDS.oneOf()
+    nondet newFid = validFilterIds(cfg).oneOf()
+    nondet newFPol = FILTER_POLICIES.oneOf()
+    nondet newCPol = FILTER_POLICIES.oneOf()
+    nondet newRev = Set(false, true).oneOf()
     all {
       cfgId' = newCid,
       tailMode' = newMode,
@@ -1112,6 +2141,10 @@ module probe_algebra {
       tailPresent' = (newTailPresent and newMEntry > 0),
       tailHits' = maskTailHits(cfg.nStd, newMEntry, rawTailHits),
       peerKind' = newPeer,
+      filterId' = newFid,
+      filterPolicy' = newFPol,
+      cachePolicy' = newCPol,
+      replOrderRev' = newRev,
     }
   }
 
@@ -1121,6 +2154,7 @@ module probe_algebra {
     varyTailKeepingStandardFixed,
     resetExecutionObservation,
     selectPeerLayout,
+    varyFilterPolicyAndOrder,
     switchClassTopology,
   }
 
@@ -1128,18 +2162,20 @@ module probe_algebra {
   // 8. Named Invariants (one named definition per requirement)
   // =========================================================================
 
-  // AC2: Active CFG is a valid single-predecessor Control flow forest and
-  // unrolled backward propagation reaches an exact fixed point.
+  // #28 AC2: Active CFG is a valid single-predecessor Control flow forest and
+  // unrolled backward propagation reaches an exact fixed point (both operational and static).
   val cfgForestWellFormed: bool = {
     val cfg = currentCfg
     val baseP = baselineProbeVectorOf(cfg, obs)
     val extP = extendedProbeVectorOf(extendedLayout, obs)
     val baseCov = propagateCoverage(cfg, baseP)
     val extCov = propagateCoverage(cfg, extP)
+    val ps0 = propagateProbeSets(cfg)
     and {
       isValidSinglePredecessorForest(cfg),
       propagateStep(cfg, baseP, baseCov) == baseCov,
       propagateStep(cfg, extP, extCov) == extCov,
+      propagateProbeStep(cfg, ps0) == ps0,
     }
   }
 
@@ -1194,14 +2230,27 @@ module probe_algebra {
     }
   }
 
-  // AC3 (part 2): For a fixed standard prefix, every modeled tail layout and tail hit
-  // vector gives identical per-element standard coverage (instruction, branch, line,
-  // method, complexity, and class).
+  // #28 AC3 (part 2) & #29 Coverage equivalence: For a fixed standard prefix and policy,
+  // every modeled tail layout and tail hit vector gives identical per-element standard
+  // coverage both unfiltered (stock #28) AND after filter composition (ignore, merge,
+  // replaceBranches) under the active FilterPolicy.
   val standardCoverageNonInterference: bool = {
     val cfg = currentCfg
     val baseP = baselineProbeVectorOf(cfg, obs)
     val extP = extendedProbeVectorOf(extendedLayout, obs)
-    perElementStandardCoverageEqual(cfg, baseP, extP)
+    val baseCov = propagateCoverage(cfg, baseP)
+    val extCov = propagateCoverage(cfg, extP)
+    val fs = currentFilterSpec
+    val order = currentReplOrder
+    and {
+      baseCov == extCov,
+      perElementStandardCoverageEqual(cfg, baseP, extP),
+      (filterId > 0) implies {
+        val baseFiltCov = applyReplacementsOperational(applyMergesOperational(cfg, fs, baseCov), fs, order)
+        val extFiltCov = applyReplacementsOperational(applyMergesOperational(cfg, fs, extCov), fs, order)
+        baseFiltCov == extFiltCov and perElementFilteredCoverageEqual(cfg, fs, baseFiltCov, extFiltCov)
+      },
+    }
   }
 
   // AC4: Method-entry observations resolve directly to their target methods,
@@ -1300,7 +2349,189 @@ module probe_algebra {
     }
   }
 
-  // Combined safety invariant conjoining all 7 named invariants.
+  // #29 AC1, AC3: Active filter specification is well-formed, satisfies the sufficient
+  // non-chaining restriction, and has valid forward and reverse replacement permutations.
+  val filterSpecWellFormed: bool = {
+    val cfg = currentCfg
+    val sc = currentFilterScenario
+    val fs = currentFilterSpec
+    and {
+      isValidFilterSpec(cfg, fs),
+      isNonChainingFilter(fs),
+      isValidReplacementOrder(fs.replaceTargets, sc.forwardOrder),
+      isValidReplacementOrder(fs.replaceTargets, sc.reverseOrder),
+    }
+  }
+
+  // #29 AC1, AC3: Merges apply before in-place replacements (propagating merged coverage
+  // to all equivalence-class members), and every modeled non-chaining composition yields
+  // identical filtered coverage across forward and reverse replacement iteration orders.
+  val mergePrecedesReplacementAndOrderIndependent: bool = {
+    val cfg = currentCfg
+    val sc = currentFilterScenario
+    val fs = currentFilterSpec
+    val probes = extendedProbeVectorOf(extendedLayout, obs)
+    val cov0 = propagateCoverage(cfg, probes)
+    val cov1 = applyMergesOperational(cfg, fs, cov0)
+    val covFwd = applyReplacementsOperational(cov1, fs, sc.forwardOrder)
+    val covRev = applyReplacementsOperational(cov1, fs, sc.reverseOrder)
+    and {
+      // Every member of a merge equivalence class sees the representative's merged coverage after Phase 1.
+      cfg.insns.forall(i => {
+        val rep = fs.mergeRep.get(i)
+        cov1.c0.get(i) == cov1.c0.get(rep) and cov1.c1.get(i) == cov1.c1.get(rep)
+      }),
+      // Order independence across all replacement permutations under non-chaining.
+      covFwd == covRev,
+      (fs.replaceTargets.size() > 1) implies perElementFilteredCoverageEqual(cfg, fs, covFwd, covRev),
+    }
+  }
+
+  // #29 AC2: TIA equivalence — for all modeled non-chaining filter compositions under
+  // matching policy and compatible standard prefix, cached static boolean-OR evaluation
+  // matches operational MethodCoverageCalculator for binary instruction, method, class-line,
+  // and method-line hits (under both replacement iteration orders).
+  val cachedBinaryHitsMatchOperational: bool = {
+    val cfg = currentCfg
+    val fs = currentFilterSpec
+    val probes = extendedProbeVectorOf(extendedLayout, obs)
+    val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, probes)
+    val ps2 = staticFilteredProbeSets(cfg, fs)
+    val kept = keptInsns(cfg, fs)
+    val insnP = INSN_UNIVERSE.mapBy(i => cachedInsnProbesForKept(cfg, fs, ps2, kept, i))
+    val opHit = INSN_UNIVERSE.mapBy(i =>
+      kept.contains(i) and (
+        (effectiveHasBranch0(cfg, fs, i) and opCov.c0.get(i)) or
+        (effectiveHasBranch1(cfg, fs, i) and opCov.c1.get(i))
+      )
+    )
+    and {
+      // Per-instruction binary hits agree for every kept instruction.
+      kept.forall(i => evalProbeSet(probes, insnP.get(i)) == opHit.get(i)),
+      // Binary method hits agree for every method.
+      cfg.methods.forall(m => {
+        val ms = kept.filter(i => cfg.insnMethod.get(i) == m)
+        evalProbeSet(probes, unionInsnProbes(insnP, ms)) == ms.exists(i => opHit.get(i))
+      }),
+      // Binary class-level line hits agree for every source line.
+      LINE_UNIVERSE.forall(ln => {
+        val ls = kept.filter(i => cfg.insnLine.get(i) == ln)
+        evalProbeSet(probes, unionInsnProbes(insnP, ls)) == ls.exists(i => opHit.get(i))
+      }),
+      // Binary method-level line hits agree for every (method, line) pair.
+      cfg.methods.forall(m => {
+        val ms = kept.filter(i => cfg.insnMethod.get(i) == m)
+        LINE_UNIVERSE.forall(ln => {
+          val mls = ms.filter(i => cfg.insnLine.get(i) == ln)
+          evalProbeSet(probes, unionInsnProbes(insnP, mls)) == mls.exists(i => opHit.get(i))
+        })
+      }),
+    }
+  }
+
+  // #29 AC4: Pre-filter Kotlin SMAP cross-class inline fragments are computed BEFORE
+  // filtering, match the static boolean-OR cache, stay invariant across filter policies
+  // and tail-probe variations, skip self-identity mappings, and stay strictly distinct
+  // from filtered caller line results (which KotlinInlineFilter excludes).
+  val kotlinInlineFragmentsPreFilterAndDistinct: bool = {
+    val cfg = currentCfg
+    val smaps = currentSmaps
+    val baseP = baselineProbeVectorOf(cfg, obs)
+    val extP = extendedProbeVectorOf(extendedLayout, obs)
+    val fs = currentFilterSpec
+    and {
+      // Self-identity mapping on cfg.className line 10 never produces a cross-class fragment.
+      smapMatchingInsns(cfg, smaps, { inputClassName: cfg.className, originalLine: 10 }) == Set(),
+      // Every modeled cross-class SMAP target agrees between operational pre-filter SMAP,
+      // static boolean-OR cache, and baseline standard-only probe vector (tail non-interference).
+      (smaps.size() > 0) implies {
+        val preExt = propagateCoverage(cfg, extP)
+        val preBase = propagateCoverage(cfg, baseP)
+        val ps0 = propagateProbeSets(cfg)
+        SMAP_TARGET_UNIVERSE.forall(target => {
+          val matched = smapMatchingInsns(cfg, smaps, target)
+          val opExt = matched.exists(i => preExt.c0.get(i) or preExt.c1.get(i))
+          val opBase = matched.exists(i => preBase.c0.get(i) or preBase.c1.get(i))
+          val cachedExt = evalProbeSet(extP, matched.fold(Set(), (acc, i) =>
+            acc.union(ps0.p0.get(i)).union(ps0.p1.get(i))
+          ))
+          opExt == opBase and cachedExt == opExt
+        })
+      },
+      // When KotlinInlineFilter is active (filterId == 4), inlined caller lines (>= 20)
+      // are excluded from filtered caller line coverage even while pre-filter SMAP hits remain observable.
+      (filterId == 4) implies {
+        val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, extP)
+        and {
+          not(operationalClassLineHit(cfg, fs, opCov, 20)),
+          not(operationalClassLineHit(cfg, fs, opCov, 30)),
+          not(operationalClassLineHit(cfg, fs, opCov, 40)),
+        }
+      },
+    }
+  }
+
+  // #29 AC5: STANDARD and TIA_SAFE filter policies (ADR-0012) cannot be confused in a
+  // cache lookup or equivalence comparison, and produce strictly distinct filtered results
+  // whenever generated-only code is executed.
+  val filterPoliciesCannotBeConfused: bool = {
+    val cfg = currentCfg
+    val sc = currentFilterScenario
+    val l = extendedLayout
+    val p = peerLayout
+    val probes = extendedProbeVectorOf(l, obs)
+    and {
+      // Same layout with mismatched policies MUST be rejected.
+      (cachePolicy != filterPolicy) implies not(cacheEntryCompatible(l, cachePolicy, l, filterPolicy)),
+      // Same layout with matching policies is compatible.
+      (cachePolicy == filterPolicy) implies cacheEntryCompatible(l, cachePolicy, l, filterPolicy),
+      // Peer lookup requires BOTH matching policy AND standard-prefix Probe ID meaning compatibility.
+      cacheEntryCompatible(l, cachePolicy, p, filterPolicy) ==
+        (cachePolicy == filterPolicy and compatibleForStandardPrefix(l, p)),
+      // Generated-code evidence retained under TIA_SAFE is excluded under STANDARD:
+      // whenever a generated-only instruction executes, at least one method differs between policies.
+      (sc.generatedOnlyIgnored.size() > 0) implies {
+        val preCov = propagateCoverage(cfg, probes)
+        val anyGenCovered = sc.generatedOnlyIgnored.exists(i => preCov.c0.get(i) or preCov.c1.get(i))
+        anyGenCovered implies {
+          val ps0 = propagateProbeSets(cfg)
+          val stdFs = resolveFilterSpec(sc, PolicyStandard)
+          val tiaFs = resolveFilterSpec(sc, PolicyTiaSafe)
+          val stdPs2 = staticFilteredProbeSetsFrom(cfg, ps0, stdFs)
+          val tiaPs2 = staticFilteredProbeSetsFrom(cfg, ps0, tiaFs)
+          cfg.methods.exists(m =>
+            evalProbeSet(probes, cachedMethodProbes(cfg, tiaFs, tiaPs2, m)) and
+            not(evalProbeSet(probes, cachedMethodProbes(cfg, stdFs, stdPs2, m)))
+          )
+        }
+      },
+    }
+  }
+
+  // #29 / #5 US11 (ADR-0010): Tail Method-entry probe observations stay strictly decoupled
+  // from standard cached probe sets and filter policies (never leak into standard cache
+  // probe sets and remain observable even when STANDARD filters out a generated method).
+  val tailEntryObservationsSeparateFromFilterCache: bool = {
+    val cfg = currentCfg
+    val l = extendedLayout
+    (l.mEntry > 0) implies {
+      val fs = currentFilterSpec
+      val ps0 = propagateProbeSets(cfg)
+      val ps2 = staticFilteredProbeSetsFrom(cfg, ps0, fs)
+      val kept = keptInsns(cfg, fs)
+      val insnP = INSN_UNIVERSE.mapBy(i => cachedInsnProbesForKept(cfg, fs, ps2, kept, i))
+      val tids = tailProbeIds(l.nStd, l.mEntry)
+      and {
+        // No tail Probe ID ever enters any standard cached instruction, method, line, or SMAP probe set.
+        kept.forall(i => insnP.get(i).intersect(tids) == Set()),
+        (currentSmaps.size() > 0) implies SMAP_TARGET_UNIVERSE.forall(t =>
+          cachedSmapProbesFrom(cfg, ps0, currentSmaps, t).intersect(tids) == Set()
+        ),
+      }
+    }
+  }
+
+  // Combined safety invariant conjoining all #28 (7) and #29 (6) named invariants.
   val allInvariants: bool = and {
     cfgForestWellFormed,
     layoutPartitionWellFormed,
@@ -1309,6 +2540,12 @@ module probe_algebra {
     methodEntryResolvesSeparately,
     missingTailIsUnavailableNotZeroHits,
     compatibilityDependsOnMeaningNotCount,
+    filterSpecWellFormed,
+    mergePrecedesReplacementAndOrderIndependent,
+    cachedBinaryHitsMatchOperational,
+    kotlinInlineFragmentsPreFilterAndDistinct,
+    filterPoliciesCannotBeConfused,
+    tailEntryObservationsSeparateFromFilterCache,
   }
 
   // =========================================================================
@@ -1388,6 +2625,108 @@ module probe_algebra {
     not(compatibleForFullLayout(extendedLayout, peerLayout)),
   }
 
+  // #29 Witnesses (9 reachability checks proving non-vacuity of filter/cache/SMAP/policy invariants).
+
+  // Witness 11: Non-empty `ignore` excludes a covered instruction from filtered coverage.
+  val witnessFilterIgnoreActive: bool = {
+    val cfg = currentCfg
+    val fs = currentFilterSpec
+    val preCov = propagateCoverage(cfg, extendedProbeVector)
+    fs.ignored.exists(i => preCov.c0.get(i) or preCov.c1.get(i))
+  }
+
+  // Witness 12: Non-representative merged instruction hit propagates to its representative.
+  val witnessFilterMergePropagatesHit: bool = {
+    val cfg = currentCfg
+    val fs = currentFilterSpec
+    val preCov = propagateCoverage(cfg, extendedProbeVector)
+    cfg.insns.exists(i => {
+      val rep = fs.mergeRep.get(i)
+      i != rep and
+      (preCov.c0.get(i) or preCov.c1.get(i)) and
+      not(preCov.c0.get(rep) or preCov.c1.get(rep))
+    })
+  }
+
+  // Witness 13: Merge runs before replaceBranches so a replacement reading a non-representative
+  // merged instruction (i3 in filterId 3 on cfgId 3) becomes covered via its representative's hit (p1).
+  val witnessMergeFeedsReplacement: bool = {
+    val cfg = currentCfg
+    val fs = currentFilterSpec
+    val probes = extendedProbeVector
+    val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, probes)
+    and {
+      cfgId == 3,
+      filterId == 3,
+      probes.get(1),
+      not(probes.get(2)),
+      operationalInsnHit(cfg, fs, opCov, 0),
+    }
+  }
+
+  // Witness 14: Multi-target non-chaining replaceBranches (|replaceTargets| == 2) with reversed order.
+  val witnessNonChainingMultiReplacement: bool = and {
+    currentFilterSpec.replaceTargets.size() == 2,
+    replOrderRev,
+    isNonChainingFilter(currentFilterSpec),
+  }
+
+  // Witness 15 (AC4): Kotlin inline probe fires -> cross-class SMAP fragment HIT while
+  // KotlinInlineFilter excludes the caller's filtered line (line 20 or line 30 == false).
+  val witnessKotlinSmapHitWhileFilteredLineExcluded: bool = {
+    val cfg = currentCfg
+    val fs = currentFilterSpec
+    val probes = extendedProbeVector
+    val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, probes)
+    and {
+      filterId == 4,
+      SMAP_TARGET_UNIVERSE.exists(t => operationalPreFilterSmapHit(cfg, currentSmaps, probes, t)),
+      not(operationalClassLineHit(cfg, fs, opCov, 20)),
+      not(operationalClassLineHit(cfg, fs, opCov, 30)),
+    }
+  }
+
+  // Witness 16 (AC5): Generated method hit is retained under TIA_SAFE and excluded under STANDARD.
+  val witnessPolicyTiaSafeRetainsStandardFilteredMethod: bool = {
+    val cfg = currentCfg
+    val sc = currentFilterScenario
+    val probes = extendedProbeVector
+    val preCov = propagateCoverage(cfg, probes)
+    and {
+      filterPolicy == PolicyTiaSafe,
+      sc.generatedOnlyIgnored.size() > 0,
+      sc.generatedOnlyIgnored.exists(i => preCov.c0.get(i) or preCov.c1.get(i)),
+    }
+  }
+
+  // Witness 17 (AC5): Mismatched STANDARD vs TIA_SAFE policies rejected by cacheEntryCompatible.
+  val witnessPolicyMismatchRejected: bool = and {
+    cachePolicy != filterPolicy,
+    not(cacheEntryCompatible(extendedLayout, cachePolicy, extendedLayout, filterPolicy)),
+  }
+
+  // Witness 18: Filtered standard coverage non-interference under non-trivial filter + tail hits.
+  val witnessStandardCoverageFilteredNonInterference: bool = and {
+    filterId > 0,
+    extendedLayout.mEntry > 0,
+    observeTailStatus(extendedLayout, obs) == TailHasHits,
+    standardCoverageNonInterference,
+  }
+
+  // Witness 19: Non-trivial filter with covered method and line agreeing between cache and operational.
+  val witnessCachedLineAndMethodHitMatch: bool = {
+    val cfg = currentCfg
+    val fs = currentFilterSpec
+    val probes = extendedProbeVector
+    val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, probes)
+    and {
+      filterId > 0,
+      cfg.methods.exists(m => operationalMethodHit(cfg, fs, opCov, m)),
+      LINE_UNIVERSE.exists(ln => operationalClassLineHit(cfg, fs, opCov, ln)),
+      cachedBinaryHitsMatchOperational,
+    }
+  }
+
   // =========================================================================
   // 10. Deterministic Scenario Tests (`quint test specs/probe_algebra.qnt`)
   // =========================================================================
@@ -1398,7 +2737,7 @@ module probe_algebra {
   pure def mkTailHits(active: Set[ProbeId]): ProbeId -> bool =
     PROBE_ID_UNIVERSE.mapBy(pid => active.contains(pid))
 
-  // Helper action to set an exact state for deterministic scenario tests.
+  // Helper action to set an exact state for deterministic #28 scenario tests (filterId = 0).
   action setScenario(
     cid: int,
     tMode: int,
@@ -1412,6 +2751,34 @@ module probe_algebra {
     tailPresent' = newObs.tailPresent,
     tailHits' = newObs.tailHits,
     peerKind' = pk,
+    filterId' = 0,
+    filterPolicy' = PolicyStandard,
+    cachePolicy' = PolicyStandard,
+    replOrderRev' = false,
+  }
+
+  // Helper action to set an exact filtered state for deterministic #29 scenario tests.
+  action setFilteredScenario(
+    cid: int,
+    tMode: int,
+    newObs: ExecutionObservation,
+    pk: PeerKind,
+    fid: int,
+    fPol: FilterPolicy,
+    cPol: FilterPolicy,
+    rev: bool
+  ): bool = all {
+    cfgId' = cid,
+    tailMode' = tMode,
+    execPresent' = newObs.execPresent,
+    stdHits' = newObs.stdHits,
+    tailPresent' = newObs.tailPresent,
+    tailHits' = newObs.tailHits,
+    peerKind' = pk,
+    filterId' = fid,
+    filterPolicy' = fPol,
+    cachePolicy' = cPol,
+    replOrderRev' = rev,
   }
 
   // Scenario 1 (AC1): Empty standard prefix + empty tail (abstract-only class).
@@ -1681,9 +3048,311 @@ module probe_algebra {
       }
     })
 
-  // Scenario 12: Randomized safety invariant check executed by `quint test` in CI
+  // Scenario 12 (#29 AC1, AC2, AC3): Merge runs BEFORE in-place replaceBranches,
+  // non-representative merged instruction i3 feeds replacement on i0, BOTH forward [0, 1]
+  // and reverse [1, 0] orders agree identically, and static OR cache matches operational
+  // binary method and line hits.
+  run mergeBeforeReplaceNonChainingBothOrdersTest =
+    setFilteredScenario(3, 3, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(1)),
+      tailPresent: true,
+      tailHits: mkTailHits(Set(5)),
+    }, PeerStandardOnly, 3, PolicyStandard, PolicyStandard, false)
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opFwd = operationalFilteredCoveredState(cfg, fs, List(0, 1), extendedProbeVector)
+      val opRev = operationalFilteredCoveredState(cfg, fs, List(1, 0), extendedProbeVector)
+      val ps2 = staticFilteredProbeSets(cfg, fs)
+      and {
+        typeOK,
+        allInvariants,
+        witnessMergeFeedsReplacement,
+        opFwd == opRev,
+        // Probe 1 hits i2 -> merges into i3 -> feeds i0 (line 10) AND covers i2 (line 20).
+        // Meanwhile i1 (line 10) dropped branch 0 so i1 is missed, yet line 10 is covered via i0!
+        operationalInsnHit(cfg, fs, opFwd, 0),
+        not(operationalInsnHit(cfg, fs, opFwd, 1)),
+        operationalInsnHit(cfg, fs, opFwd, 2),
+        operationalClassLineHit(cfg, fs, opFwd, 10),
+        operationalClassLineHit(cfg, fs, opFwd, 20),
+        not(operationalClassLineHit(cfg, fs, opFwd, 30)),
+        operationalMethodHit(cfg, fs, opFwd, 0),
+        not(operationalMethodHit(cfg, fs, opFwd, 1)),
+        // Static OR cache exact match:
+        cachedClassLineProbes(cfg, fs, ps2, 10) == Set(0, 1, 2),
+        cachedClassLineProbes(cfg, fs, ps2, 20) == Set(1, 2),
+        cachedClassLineProbes(cfg, fs, ps2, 30) == Set(),
+        cachedMethodProbes(cfg, fs, ps2, 0) == Set(0, 1, 2),
+        cachedMethodProbes(cfg, fs, ps2, 1) == Set(),
+        // Tail probe 5 resolves m1 entry separately without affecting standard cache!
+        observeMethodEntry(extendedLayout, obs, 1) == EntryHit,
+      }
+    })
+    .then(setFilteredScenario(3, 3, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(2)),
+      tailPresent: true,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerStandardOnly, 3, PolicyTiaSafe, PolicyTiaSafe, true))
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opRev = operationalFilteredCoveredState(cfg, fs, List(1, 0), extendedProbeVector)
+      and {
+        typeOK,
+        allInvariants,
+        witnessNonChainingMultiReplacement,
+        // Probe 2 hits non-representative i3 -> merges into i2 (line 20) AND feeds i0 (line 10);
+        // i3 itself (line 30) is ignored as non-representative!
+        operationalClassLineHit(cfg, fs, opRev, 10),
+        operationalClassLineHit(cfg, fs, opRev, 20),
+        not(operationalClassLineHit(cfg, fs, opRev, 30)),
+        operationalMethodHit(cfg, fs, opRev, 0),
+      }
+    })
+
+  // Scenario 13 (#29 AC1, AC2, AC5): Shared source line across two methods with ignore + policy switch.
+  // On cfgId 4, line 20 has i1 (m0, structurally ignored) and i2 (m1, generated-only ignored).
+  run ignoreAndSharedLineCrossMethodFilterTest =
+    setFilteredScenario(4, 3, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(1, 2)),
+      tailPresent: true,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerExactCopy, 1, PolicyStandard, PolicyStandard, false)
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, extendedProbeVector)
+      and {
+        typeOK,
+        allInvariants,
+        witnessFilterIgnoreActive,
+        // Under STANDARD: i1 ignored structurally, i2 ignored as generated -> line 20 is missed,
+        // while i0 (line 10, backward-inferred from i1 -> probe 1) is still covered!
+        operationalClassLineHit(cfg, fs, opCov, 10),
+        not(operationalClassLineHit(cfg, fs, opCov, 20)),
+        operationalMethodHit(cfg, fs, opCov, 0),
+        not(operationalMethodHit(cfg, fs, opCov, 1)),
+      }
+    })
+    .then(setFilteredScenario(4, 3, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(1, 2)),
+      tailPresent: true,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerExactCopy, 1, PolicyTiaSafe, PolicyTiaSafe, false))
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, extendedProbeVector)
+      and {
+        typeOK,
+        allInvariants,
+        witnessPolicyTiaSafeRetainsStandardFilteredMethod,
+        // Under TIA_SAFE: i1 stays structurally ignored, while m1 (i2) is retained ->
+        // class line 20 AND m1 line 20 AND m1 method hit are covered, while m0 line 20 stays false!
+        operationalClassLineHit(cfg, fs, opCov, 20),
+        not(operationalMethodLineHit(cfg, fs, opCov, 0, 20)),
+        operationalMethodLineHit(cfg, fs, opCov, 1, 20),
+        operationalMethodHit(cfg, fs, opCov, 1),
+      }
+    })
+
+  // Scenario 14 (#29 AC2, AC3): KotlinSafeCallOperatorFilter-style multi-target non-chaining
+  // replacements reading a shared non-replaced nullTarget (i3).
+  run kotlinSafeCallSharedNullTargetNonChainingTest =
+    setFilteredScenario(3, 1, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(2)),
+      tailPresent: true,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerStandardOnly, 5, PolicyStandard, PolicyStandard, true)
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opFwd = operationalFilteredCoveredState(cfg, fs, List(0, 1), extendedProbeVector)
+      val opRev = operationalFilteredCoveredState(cfg, fs, List(1, 0), extendedProbeVector)
+      val ps2 = staticFilteredProbeSets(cfg, fs)
+      and {
+        typeOK,
+        allInvariants,
+        witnessNonChainingMultiReplacement,
+        opFwd == opRev,
+        operationalInsnHit(cfg, fs, opFwd, 0),
+        operationalInsnHit(cfg, fs, opFwd, 1),
+        evalProbeSet(extendedProbeVector, cachedClassLineProbes(cfg, fs, ps2, 10)),
+      }
+    })
+
+  // Scenario 15 (#29 AC4): Kotlin inline fragments computed BEFORE filtering stay distinct
+  // from filtered line results (KotlinInlineFilter excludes lines >= 20, yet pre-filter SMAP
+  // captures cross-class inline hits and skips self-identity mappings).
+  run kotlinInlineSmapPreFilterDistinctFromFilteredLinesTest =
+    setFilteredScenario(3, 3, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(2)),
+      tailPresent: true,
+      tailHits: mkTailHits(Set(4)),
+    }, PeerStandardOnly, 4, PolicyStandard, PolicyStandard, false)
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, extendedProbeVector)
+      val smap200: SmapTarget = { inputClassName: KOTLIN_INLINE_CALLEE, originalLine: 200 }
+      val smap100: SmapTarget = { inputClassName: KOTLIN_INLINE_CALLEE, originalLine: 100 }
+      val selfTarget: SmapTarget = { inputClassName: cfg.className, originalLine: 10 }
+      and {
+        typeOK,
+        allInvariants,
+        witnessKotlinSmapHitWhileFilteredLineExcluded,
+        // Probe 2 hits inlined i3 (output line 30 -> KotlinInlineCallee line 200):
+        // SMAP fragment is HIT (both operational and cached), while filtered caller line 30
+        // and filtered m0 are MISSED because KotlinInlineFilter ignored lines >= 20!
+        operationalPreFilterSmapHit(cfg, currentSmaps, extendedProbeVector, smap200),
+        evalProbeSet(extendedProbeVector, cachedSmapProbes(cfg, currentSmaps, smap200)),
+        not(operationalPreFilterSmapHit(cfg, currentSmaps, extendedProbeVector, smap100)),
+        not(operationalPreFilterSmapHit(cfg, currentSmaps, extendedProbeVector, selfTarget)),
+        not(operationalClassLineHit(cfg, fs, opCov, 30)),
+        not(operationalMethodHit(cfg, fs, opCov, 0)),
+      }
+    })
+
+  // Scenario 16 (#29 AC5): STANDARD and TIA_SAFE policies cannot be confused in a comparison.
+  run standardVsTiaSafePolicyDistinctionTest =
+    setFilteredScenario(3, 3, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(3)),
+      tailPresent: true,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerExactCopy, 1, PolicyTiaSafe, PolicyStandard, false)
+    .expect({
+      val cfg = currentCfg
+      val stdFs = resolveFilterSpec(currentFilterScenario, PolicyStandard)
+      val tiaFs = resolveFilterSpec(currentFilterScenario, PolicyTiaSafe)
+      val stdPs2 = staticFilteredProbeSets(cfg, stdFs)
+      val tiaPs2 = staticFilteredProbeSets(cfg, tiaFs)
+      and {
+        typeOK,
+        allInvariants,
+        witnessPolicyMismatchRejected,
+        witnessPolicyTiaSafeRetainsStandardFilteredMethod,
+        not(cacheEntryCompatible(extendedLayout, PolicyStandard, extendedLayout, PolicyTiaSafe)),
+        not(cacheEntryCompatible(extendedLayout, PolicyTiaSafe, extendedLayout, PolicyStandard)),
+        cacheEntryCompatible(extendedLayout, PolicyTiaSafe, extendedLayout, PolicyTiaSafe),
+        // Generated method m1 (probe 3) is hit under TIA_SAFE and excluded under STANDARD.
+        evalProbeSet(extendedProbeVector, cachedMethodProbes(cfg, tiaFs, tiaPs2, 1)),
+        not(evalProbeSet(extendedProbeVector, cachedMethodProbes(cfg, stdFs, stdPs2, 1))),
+      }
+    })
+
+  // Scenario 17 (#29 AC3, AC6): Exercises the upstream StringSwitchFilter + ExhaustiveSwitchFilter /
+  // KotlinWhenFilter replacement chain (ASTORE i0 -> switch i1) across both iteration orders,
+  // showing order sensitivity on binary method & line hits and disagreement with static OR cache.
+  run chainingUpstreamStringSwitchExhaustiveOrderBreaksEquivalenceTest =
+    setFilteredScenario(3, 0, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(0)),
+      tailPresent: false,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerExactCopy, 0, PolicyStandard, PolicyStandard, false)
+    .expect({
+      val cfg = currentCfg
+      val chainFs = chainUpstreamStringSwitchExhaustive
+      val probes = extendedProbeVector
+      val covOrder01 = operationalFilteredCoveredState(cfg, chainFs, List(0, 1), probes)
+      val covOrder10 = operationalFilteredCoveredState(cfg, chainFs, List(1, 0), probes)
+      val ps2 = staticFilteredProbeSets(cfg, chainFs)
+      and {
+        // Structural well-formedness holds, while the sufficient non-chaining restriction is violated!
+        isValidFilterSpec(cfg, chainFs),
+        not(isNonChainingFilter(chainFs)),
+        // Under p0=true, p1=false, p2=false:
+        //   Order [0, 1] (ASTORE before switch) reads old (i1, 0) = false -> line 10 & m0 MISSED!
+        not(operationalClassLineHit(cfg, chainFs, covOrder01, 10)),
+        not(operationalMethodHit(cfg, chainFs, covOrder01, 0)),
+        //   Order [1, 0] (switch before ASTORE) shifts old (i1, 1) = true into new (i1, 0) ->
+        //   ASTORE reads new (i1, 0) = true -> line 10 & m0 COVERED!
+        operationalClassLineHit(cfg, chainFs, covOrder10, 10),
+        operationalMethodHit(cfg, chainFs, covOrder10, 0),
+        // Static boolean-OR cache disagrees with order [1, 0]!
+        not(evalProbeSet(probes, cachedClassLineProbes(cfg, chainFs, ps2, 10))),
+        not(evalProbeSet(probes, cachedMethodProbes(cfg, chainFs, ps2, 0))),
+      }
+    })
+
+  // Scenario 18 (#29 AC3, AC6): Exercises (a) mutual replacement cycle (order-sensitive,
+  // breaks static OR) and (b) upstream StringSwitchFilter + KotlinWhenStringFilter single-case
+  // overlap (violates strict non-chaining yet order-independent by OR idempotence, showing
+  // non-chaining is a sufficient restriction rather than strictly necessary).
+  run chainingMutualCycleAndIdempotentOverlapTest =
+    setFilteredScenario(3, 0, {
+      execPresent: true,
+      stdHits: mkStdHits(Set(1)),
+      tailPresent: false,
+      tailHits: ZERO_TAIL_HITS,
+    }, PeerExactCopy, 0, PolicyStandard, PolicyStandard, false)
+    .expect({
+      val cfg = currentCfg
+      val probes = extendedProbeVector
+      val cyc = chainMutualCycle
+      val cyc01 = operationalFilteredCoveredState(cfg, cyc, List(0, 1), probes)
+      val cyc10 = operationalFilteredCoveredState(cfg, cyc, List(1, 0), probes)
+      val cycPs2 = staticFilteredProbeSets(cfg, cyc)
+      val idem = chainUpstreamIdempotentOverlap
+      val idem01 = operationalFilteredCoveredState(cfg, idem, List(0, 1), probes)
+      val idem10 = operationalFilteredCoveredState(cfg, idem, List(1, 0), probes)
+      val idemPs2 = staticFilteredProbeSets(cfg, idem)
+      and {
+        // Mutual cycle: violates non-chaining; under p1=true, p0=false:
+        //   old(i0, 0) = true, old(i1, 1) = false.
+        //   Order [0, 1]: i0 becomes false, then i1 reads NEW i0 = false -> m0 MISSED!
+        //   Order [1, 0]: i1 reads OLD i0 = true -> i1 becomes true -> m0 COVERED!
+        //   Static OR evaluates both against pre-replacement -> i1 = true -> disagrees with [0, 1]!
+        isValidFilterSpec(cfg, cyc),
+        not(isNonChainingFilter(cyc)),
+        not(operationalMethodHit(cfg, cyc, cyc01, 0)),
+        operationalMethodHit(cfg, cyc, cyc10, 0),
+        evalProbeSet(probes, cachedMethodProbes(cfg, cyc, cycPs2, 0)),
+        // Idempotent upstream overlap (StringSwitchFilter + KotlinWhenStringFilter):
+        //   violates strict non-chaining, yet both orders agree and match static OR!
+        isValidFilterSpec(cfg, idem),
+        not(isNonChainingFilter(idem)),
+        idem01 == idem10,
+        operationalMethodHit(cfg, idem, idem01, 0) ==
+          evalProbeSet(probes, cachedMethodProbes(cfg, idem, idemPs2, 0)),
+      }
+    })
+
+  // Scenario 19 (ADR-0010): Filtered standard coverage non-interference + separate tail
+  // Method-entry resolution under active filters and both policies.
+  run tailEntryNonInterferenceUnderFiltersTest =
+    setFilteredScenario(3, 3, {
+      execPresent: true,
+      stdHits: ZERO_STD_HITS,
+      tailPresent: true,
+      tailHits: mkTailHits(Set(4, 5)),
+    }, PeerStandardOnly, 3, PolicyStandard, PolicyStandard, true)
+    .expect({
+      val cfg = currentCfg
+      val fs = currentFilterSpec
+      val opCov = operationalFilteredCoveredState(cfg, fs, currentReplOrder, extendedProbeVector)
+      and {
+        typeOK,
+        allInvariants,
+        witnessStandardCoverageFilteredNonInterference,
+        not(operationalMethodHit(cfg, fs, opCov, 0)),
+        not(operationalMethodHit(cfg, fs, opCov, 1)),
+        observeMethodEntry(extendedLayout, obs, 0) == EntryHit,
+        observeMethodEntry(extendedLayout, obs, 1) == EntryHit,
+      }
+    })
+
+  // Scenario 20: Randomized safety invariant check executed by `quint test` in CI
   // (`formal-specs` invokes `quint run` without `--invariant`, so this ensures CI
-  // checks `typeOK` and all 7 safety invariants across 10,000 randomized traces).
+  // checks `typeOK` and all 13 safety invariants across 10,000 randomized traces).
   run randomizedAllInvariantsTest =
     init
       .expect(typeOK and allInvariants)
@@ -1890,5 +3559,191 @@ module probe_algebra_rejected_count_only_compat {
     val a = buildLayoutForMode(cfg, 3)
     val b = buildPeerLayout(cfg, a, rejPeerKind)
     compatibleForStandardPrefix(a, b) implies countOnlyCompatible(a, b)
+  }
+}
+
+// ===========================================================================
+// Rejected Design 5 (#29 AC3, AC6): Chaining replaceBranches breaks order independence
+// ===========================================================================
+// Models the upstream StringSwitchFilter (ASTORE i0) + ExhaustiveSwitchFilter /
+// KotlinWhenFilter (switch i1) chain. HashMap iteration order [0, 1] vs [1, 0] produces
+// different binary line and method hits.
+module probe_algebra_rejected_chaining_order {
+  import probe_algebra_model.*
+
+  var rejStdHits: ProbeId -> bool
+
+  action init: bool = all {
+    rejStdHits' = ZERO_STD_HITS,
+  }
+
+  action step: bool = {
+    nondet sHits = STD_PROBE_UNIVERSE.setOfMaps(Set(false, true)).oneOf()
+    rejStdHits' = maskStdHits(4, sHits)
+  }
+
+  // Expected to FAIL: under p0=true, p1=false, p2=false, order [0, 1] gives m0/line 10 false
+  // whereas order [1, 0] gives m0/line 10 true.
+  val rejectedChainingOrderIndependence: bool = {
+    val cfg = cfgBranchingForest
+    val fs = chainUpstreamStringSwitchExhaustive
+    val probes = PROBE_ID_UNIVERSE.mapBy(pid => pid < 4 and rejStdHits.get(pid))
+    val cov01 = operationalFilteredCoveredState(cfg, fs, List(0, 1), probes)
+    val cov10 = operationalFilteredCoveredState(cfg, fs, List(1, 0), probes)
+    and {
+      operationalMethodHit(cfg, fs, cov01, 0) == operationalMethodHit(cfg, fs, cov10, 0),
+      operationalClassLineHit(cfg, fs, cov01, 10) == operationalClassLineHit(cfg, fs, cov10, 10),
+    }
+  }
+}
+
+// ===========================================================================
+// Rejected Design 6 (#29 AC3, AC6): Chaining replaceBranches breaks static OR cache equivalence
+// ===========================================================================
+// Even with a simultaneous static boolean-OR cache, a chaining replacement composition
+// disagrees with operational MethodCoverageCalculator under HashMap iteration order [1, 0].
+module probe_algebra_rejected_chaining_static_or {
+  import probe_algebra_model.*
+
+  var rejStdHits: ProbeId -> bool
+  var rejOrderRev: bool
+
+  action init: bool = all {
+    rejStdHits' = ZERO_STD_HITS,
+    rejOrderRev' = false,
+  }
+
+  action step: bool = {
+    nondet sHits = STD_PROBE_UNIVERSE.setOfMaps(Set(false, true)).oneOf()
+    nondet rev = Set(false, true).oneOf()
+    all {
+      rejStdHits' = maskStdHits(4, sHits),
+      rejOrderRev' = rev,
+    }
+  }
+
+  // Expected to FAIL: when rejOrderRev == true (order [1, 0]) and p0=true, p1=false, p2=false,
+  // operational analysis reports m0 & line 10 hit while static OR cache reports false.
+  val rejectedChainingStaticOrMatchesAllOrders: bool = {
+    val cfg = cfgBranchingForest
+    val fs = chainUpstreamStringSwitchExhaustive
+    val order = if (rejOrderRev) List(1, 0) else List(0, 1)
+    val probes = PROBE_ID_UNIVERSE.mapBy(pid => pid < 4 and rejStdHits.get(pid))
+    val opCov = operationalFilteredCoveredState(cfg, fs, order, probes)
+    val ps2 = staticFilteredProbeSets(cfg, fs)
+    and {
+      evalProbeSet(probes, cachedMethodProbes(cfg, fs, ps2, 0)) ==
+        operationalMethodHit(cfg, fs, opCov, 0),
+      evalProbeSet(probes, cachedClassLineProbes(cfg, fs, ps2, 10)) ==
+        operationalClassLineHit(cfg, fs, opCov, 10),
+    }
+  }
+}
+
+// ===========================================================================
+// Rejected Design 7 (#29 AC1): Applying replaceBranches BEFORE merge (wrong phase order)
+// ===========================================================================
+// Stock MethodCoverageCalculator applies merges before in-place replacements and copies
+// merged instructions back to non-representatives. Reversing the phases misses merged hits
+// when a replacement reads a merged instruction.
+module probe_algebra_rejected_replace_before_merge {
+  import probe_algebra_model.*
+
+  var rejStdHits: ProbeId -> bool
+
+  action init: bool = all {
+    rejStdHits' = ZERO_STD_HITS,
+  }
+
+  action step: bool = {
+    nondet sHits = STD_PROBE_UNIVERSE.setOfMaps(Set(false, true)).oneOf()
+    rejStdHits' = maskStdHits(4, sHits)
+  }
+
+  // Expected to FAIL: on filterId 3 (cfgBranchingForest), when p1=true and p0=p2=false,
+  // stock (merge -> replace) covers i0 (line 10) via merged i3, whereas wrong (replace -> merge)
+  // leaves i0 and line 10 missed!
+  val rejectedReplaceBeforeMergeMatchesStock: bool = {
+    val cfg = cfgBranchingForest
+    val sc = filterScenarioById(cfg, 3)
+    val fs = resolveFilterSpec(sc, PolicyStandard)
+    val probes = PROBE_ID_UNIVERSE.mapBy(pid => pid < 4 and rejStdHits.get(pid))
+    val cov0 = propagateCoverage(cfg, probes)
+    val stockCov = applyReplacementsOperational(applyMergesOperational(cfg, fs, cov0), fs, sc.forwardOrder)
+    val wrongCov = applyMergesOperational(cfg, fs, applyReplacementsOperational(cov0, fs, sc.forwardOrder))
+    operationalClassLineHit(cfg, fs, wrongCov, 10) == operationalClassLineHit(cfg, fs, stockCov, 10)
+  }
+}
+
+// ===========================================================================
+// Rejected Design 8 (#29 AC4): Computing Kotlin SMAP fragments AFTER filtering
+// ===========================================================================
+// Computing SMAP fragments after KotlinInlineFilter instead of before filtering wipes out
+// cross-class inline evidence because KotlinInlineFilter ignores generated inline lines.
+module probe_algebra_rejected_postfilter_smap {
+  import probe_algebra_model.*
+
+  var rejStdHits: ProbeId -> bool
+
+  action init: bool = all {
+    rejStdHits' = ZERO_STD_HITS,
+  }
+
+  action step: bool = {
+    nondet sHits = STD_PROBE_UNIVERSE.setOfMaps(Set(false, true)).oneOf()
+    rejStdHits' = maskStdHits(4, sHits)
+  }
+
+  // Expected to FAIL: when p2=true (inlined line 30), stock pre-filter SMAP records a hit on
+  // KotlinInlineCallee line 200, whereas faulty post-filter SMAP drops it because line 30 is ignored.
+  val rejectedPostFilterSmapMatchesPreFilter: bool = {
+    val cfg = cfgBranchingForest
+    val sc = filterScenarioById(cfg, 4)
+    val fs = resolveFilterSpec(sc, PolicyStandard)
+    val smaps = smapMappingsFor(cfg, 4)
+    val target: SmapTarget = { inputClassName: KOTLIN_INLINE_CALLEE, originalLine: 200 }
+    val probes = PROBE_ID_UNIVERSE.mapBy(pid => pid < 4 and rejStdHits.get(pid))
+    val stockHit = operationalPreFilterSmapHit(cfg, smaps, probes, target)
+    val postCov = operationalFilteredCoveredState(cfg, fs, sc.forwardOrder, probes)
+    val kept = keptInsns(cfg, fs)
+    val faultyPostFilterHit =
+      smapMatchingInsns(cfg, smaps, target).intersect(kept).exists(i =>
+        filteredInsnCoverageOf(cfg, fs, postCov, i).insnCounter.covered > 0
+      )
+    faultyPostFilterHit == stockHit
+  }
+}
+
+// ===========================================================================
+// Rejected Design 9 (#29 AC5): Confusing STANDARD and TIA_SAFE policies in cache lookup
+// ===========================================================================
+// Reusing a PolicyStandard cache entry for a PolicyTiaSafe query (or ignoring filterPolicy
+// in the cache key) silently drops generated-code runtime evidence (ADR-0012).
+module probe_algebra_rejected_policy_confusion {
+  import probe_algebra_model.*
+
+  var rejStdHits: ProbeId -> bool
+
+  action init: bool = all {
+    rejStdHits' = ZERO_STD_HITS,
+  }
+
+  action step: bool = {
+    nondet sHits = STD_PROBE_UNIVERSE.setOfMaps(Set(false, true)).oneOf()
+    rejStdHits' = maskStdHits(4, sHits)
+  }
+
+  // Expected to FAIL: when generated method m1 executes (p3=true), PolicyTiaSafe operational
+  // analysis reports m1 hit while a mismatched PolicyStandard cache falsely reports false.
+  val rejectedPolicyIgnoredCacheEquivalence: bool = {
+    val cfg = cfgBranchingForest
+    val sc = filterScenarioById(cfg, 1)
+    val stdFs = resolveFilterSpec(sc, PolicyStandard)
+    val tiaFs = resolveFilterSpec(sc, PolicyTiaSafe)
+    val probes = PROBE_ID_UNIVERSE.mapBy(pid => pid < 4 and rejStdHits.get(pid))
+    val tiaOpCov = operationalFilteredCoveredState(cfg, tiaFs, sc.forwardOrder, probes)
+    val stdPs2 = staticFilteredProbeSets(cfg, stdFs)
+    evalProbeSet(probes, cachedMethodProbes(cfg, stdFs, stdPs2, 1)) ==
+      operationalMethodHit(cfg, tiaFs, tiaOpCov, 1)
   }
 }
