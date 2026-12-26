@@ -12,6 +12,8 @@
  *******************************************************************************/
 package org.jacoco.core.runtime;
 
+import java.util.List;
+
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
 import org.jacoco.core.data.IExecutionDataVisitor;
@@ -32,7 +34,7 @@ public class RuntimeData {
 
 	private long startTimeStamp;
 
-	private String sessionId;
+	private volatile String sessionId;
 
 	/**
 	 * Creates a new runtime.
@@ -89,6 +91,42 @@ public class RuntimeData {
 			if (reset) {
 				reset();
 			}
+		}
+	}
+
+	/**
+	 * Collects independent snapshots of all classes with recorded probe hits,
+	 * resets their live probe arrays in place in a single pass, and delivers
+	 * session information and hit snapshots to the given visitors outside the
+	 * store lock. Classes without hits are skipped without clearing their probe
+	 * arrays.
+	 *
+	 * @param executionDataVisitor
+	 *            handler to receive copied hit-bearing execution data snapshots
+	 * @param sessionInfoVisitor
+	 *            handler to receive session information captured with the
+	 *            snapshot
+	 */
+	public final void collectHitsAndReset(
+			final IExecutionDataVisitor executionDataVisitor,
+			final ISessionInfoVisitor sessionInfoVisitor) {
+		if (executionDataVisitor == null) {
+			throw new NullPointerException("executionDataVisitor");
+		}
+		if (sessionInfoVisitor == null) {
+			throw new NullPointerException("sessionInfoVisitor");
+		}
+		final SessionInfo info;
+		final List<ExecutionData> snapshots;
+		synchronized (store) {
+			final long dumpTimeStamp = System.currentTimeMillis();
+			info = new SessionInfo(sessionId, startTimeStamp, dumpTimeStamp);
+			snapshots = store.collectHitsAndReset();
+			startTimeStamp = dumpTimeStamp;
+		}
+		sessionInfoVisitor.visitSessionInfo(info);
+		for (final ExecutionData data : snapshots) {
+			executionDataVisitor.visitClassExecution(data);
 		}
 	}
 

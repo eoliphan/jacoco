@@ -1480,6 +1480,27 @@
                   </sources>
                 </configuration>
               </execution>
+              <execution>
+                <id>add-tia-java21-resources</id>
+                <phase>generate-resources</phase>
+                <goals>
+                  <goal>add-resource</goal>
+                </goals>
+                <configuration>
+                  <resources>
+                    <resource>
+                      <directory>${project.basedir}/src-java21</directory>
+                      <filtering>false</filtering>
+                      <excludes>
+                        <exclude>**/*.java</exclude>
+                        <exclude>**/*.kt</exclude>
+                        <exclude>**/*.groovy</exclude>
+                        <exclude>**/*.scala</exclude>
+                      </excludes>
+                    </resource>
+                  </resources>
+                </configuration>
+              </execution>
             </executions>
           </plugin>
           <plugin>
