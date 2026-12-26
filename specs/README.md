@@ -1,6 +1,6 @@
 # TIA Runtime Formal Specifications (`specs/`)
 
-This directory holds the executable Quint `0.32.0` specifications, test suites, rejected-design counterexample models, exported ITF traces, and verification records for JaCoCo TIA runtime collection, Reset, snapshot delivery, conservative attribution, retries, late work, and harness reconciliation (issues #25 and #26, parent #4).
+This directory holds the executable Quint `0.32.0` specifications, test suites, rejected-design counterexample models, exported ITF traces, and verification records for JaCoCo TIA runtime collection, Reset, snapshot delivery, conservative attribution, retries, late work, harness reconciliation, paged per-context probe isolation, global Spillover, and one-time `<clinit>` shared execution evidence (issues #25, #26, and #27, parent #4).
 
 ## Scope and ADR alignment
 
@@ -25,7 +25,17 @@ Models the test lifecycle and harness reconciliation protocol before Java implem
 - Snapshot retention until delivery succeeds or failure is recorded, plus `Test harness` reconciliation against `Expected executions` when a JVM never reports, yielding `Incomplete` or `Unknown` completeness for the narrowest justified scope (ADR-0008, ADR-0009, ADR-0013).
 - Separate safety invariants for `Attribution soundness` and `Evidence completeness`, plus per-JVM sequential isolation without cross-test contamination.
 
-Out of scope for this milestone (tracked in #27 and downstream tickets): per-context `Probe` tables, `<clinit>` shared evidence, downstream `Test selection`, and Java code.
+### Per-context isolation, global Spillover, and `<clinit>` (`tia_runtime_isolation`, issue #27)
+
+Models the Candidate 1 in-JVM isolation protocol before any go/no-go decision on #12:
+
+- Paged per-context `Probe` tables (`contextTables` and lazy `contextAllocatedPages` across 2 classes / 2 pages) so concurrent contexts write to separate probe tables with zero cross-context contamination.
+- Global `Spillover` bucket (`spilloverProbes`) receiving probe hits from threads without an active context (`NoContext`), including pooled background workers (`WORKER_THREAD`) and unbound threads.
+- Conservative `Spillover` `Uncertainty scope` covering all earlier invocations that could have started the work (`startedInvocations`, yielding `ScopeInvocation` or `ScopeJvm`) and widening to `ScopeRun` (the whole `Test run`, including Invocation 3 outside JVM 1) whenever no narrower scope is justified (unknown external origin, no started-invocation bound, or explicit widening) (ADR-0006, ADR-0008).
+- One-time per-class `<clinit>` `Shared execution evidence` (`clinitProbes` -> `SharedClinitAttribution(cls)`), remaining strictly distinct from both per-context `DirectAttribution` and `UnresolvedSpillover` (ADR-0006).
+- All invariants from the earlier runtime models (#25 and #26) preserved together with a 3-lock wait-for acyclicity check (`ConsumerLock` < `StoreLock` < `ContextLock`) proving context switch adds no cyclic lock wait across `getExecutionData`, `collect`, `reset`, consumer delivery, and context switch.
+
+Out of scope: implementation or approval of #12 (which remains gated on M2/#9 benchmarks and explicit maintainer approval), Java runtime code, and downstream `Test selection`.
 
 ## Files
 
@@ -35,6 +45,8 @@ Out of scope for this milestone (tracked in #27 and downstream tickets): per-con
 - `specs/tia_runtime_attribution.qnt`: test lifecycle, conservative attribution, retries, pooled worker, delayed writes, and missing-JVM reconciliation specification (`module tia_runtime_attribution`).
 - `specs/tia_runtime_attribution_test.qnt`: deterministic scenario tests, witness checks, and a 10,000-sample randomized safety test (`module tia_runtime_attribution_test`).
 - `specs/tia_runtime_itl_pooled.qnt`: rejected-design model (`module tia_runtime_itl_pooled`) showing why `InheritableThreadLocal` context propagation fails on reused pooled worker threads.
+- `specs/tia_runtime_isolation.qnt`: paged per-context probe tables, global Spillover bucket, one-time `<clinit>` shared execution evidence, and 3-lock context-switch deadlock-freedom specification (`module tia_runtime_isolation`).
+- `specs/tia_runtime_isolation_test.qnt`: deterministic scenario tests, witness checks, and a 10,000-sample randomized safety test (`module tia_runtime_isolation_test`).
 - `specs/traces/*.itf.json`: canonical Informal Trace Format (ITF) traces exported for downstream Java conformance replay.
 
 ## Toolchain and environment
@@ -78,6 +90,18 @@ Out of scope for this milestone (tracked in #27 and downstream tickets): per-con
 - Probes (`PROBES`): `Set(1, 2)`
 - Pooled worker: 1 worker thread created lazily on first submission (inheriting `InheritableThreadLocal` once at thread creation and retaining it across task reuse)
 
+### `tia_runtime_isolation`
+
+- Classes / pages (`CLASSES`): `Set(1, 2)` (2 classes, 2 slots, 2 lazily allocated pages per context table)
+- Probes per class (`PROBES`): `Set(1, 2)` (2 probes per class)
+- Contexts (`CONTEXTS`): `Set(1, 2)` (2 concurrent per-context paged Probe tables on JVM 1)
+- Invocations (`INVOCATIONS`): `Set(1, 2, 3)` (`JVM1_INVOCATIONS = Set(1, 2)` plus Invocation `3` in the same `Test run` outside JVM 1 so `ScopeRun` is strictly wider than `ScopeJvm`)
+- Attempts per JVM 1 invocation (`ATTEMPTS`): `Set(1, 2)` (`ALL_ATTEMPT_KEYS = Set(11, 12, 21, 22)`)
+- Threads (`THREADS`): `Set(1, 2, 3)` (`TEST_THREADS = Set(1, 2)` able to switch contexts; `WORKER_THREAD = 3` permanently unbound with `NoContext`)
+- Actors (`ALL_ACTORS`): 6 actors (`ThreadActor(1)`, `ThreadActor(2)`, `ThreadActor(3)`, `CollectorActor`, `ResetterActor`, `ConsumerActor`)
+- Locks: 3 locks (`ConsumerLock`, `StoreLock`, `ContextLock`)
+- Snapshot cap (`MAX_SNAPSHOTS`): `4`
+
 ## Safety invariants
 
 ### `tia_runtime`
@@ -101,6 +125,20 @@ Out of scope for this milestone (tracked in #27 and downstream tickets): per-con
 
 `allInvariants` is the conjunction of all five invariants.
 
+### `tia_runtime_isolation`
+
+1. `quiescentCollectionLossless` (ADR-0011, carried from #25): whenever writers in a Collection scope (context table, Spillover, or `<clinit>`) stopped, their writes were visible, and no writer resumed through Reset, the snapshot captures every visible hit (and every executed hit in a clean interval) without loss.
+2. `quiescentReclamation` (carried from #25): immediately after a quiescent Reset of a context table, Spillover table, `<clinit>` table, or full `resetAll`, zero stale probe bits remain in the reset table(s) and no unflushed writes remain for that scope.
+3. `noCyclicLockWait` (carried from #25 and extended to context switch): exhaustive 1-cycle, 2-cycle, and 3-cycle check across all 6 actors and all 3 locks (`ConsumerLock`, `StoreLock`, `ContextLock`); collector never holds `ConsumerLock` and releases `StoreLock` and `ContextLock` before delivery; context switch never holds `StoreLock` or `ConsumerLock` while acquiring or holding `ContextLock`.
+4. `snapshotRetentionAndImmutability` (ADR-0013, carried from #25/#26): every created snapshot stays in `pendingSnapshots` until delivery succeeds or failure is recorded in `resolvedSnapshotIds` and `evidenceLog`, and hits match `immutableSnapshotHits` across subsequent probe writes and Resets.
+5. `evidenceCompletenessSafety` (ADR-0008, ADR-0011, ADR-0013; separate from `attributionSoundness`): known delivery loss yields `Incomplete`, uncertain delivery yields `Unknown`, non-quiescent collection never yields `Complete` (`Unknown` on `DeliveredOk`), and `Complete` requires `DeliveredOk` and `wasQuiescent`.
+6. `hitsOnlyForLoadedClasses` (carried from #25): live probe hits across `contextTables`, `spilloverProbes`, and `clinitProbes` (and allocated pages in `contextAllocatedPages`) belong only to classes in `loadedClasses`.
+7. `attributionSoundness` (ADR-0006, ADR-0008; separate from `evidenceCompletenessSafety`): every delivered observed hit is preserved for its true origin (`OriginInvocation(inv)` via `DirectAttribution(inv)` or `UnresolvedSpillover` covering `inv`; `OriginClinit(cls)` via `SharedClinitAttribution(cls)`; `OriginExternalUnknown` via `UnresolvedSpillover(ScopeRun)`), and every `UnresolvedSpillover(sc)` covers all `startedAtCollect` invocations and widens to `ScopeRun` when no narrower scope is justified.
+8. `attemptRetentionAndUnion` (ADR-0007, carried from #26): each attempt's direct hits are retained separately per `(inv, att)`, retries never erase hits from an earlier failed attempt, and `perTestAttemptUnion(inv)` equals the union across all attempts.
+9. `perContextIsolationAndClinitSeparation` (issue #27 + #26 isolation): concurrent contexts write only to their own probe tables with zero cross-context contamination; `WORKER_THREAD` stays permanently unbound (`NoContext`); `<clinit>` runs at most once per class, writes only to `clinitProbes`, and stays strictly distinct from `Spillover` (`UnresolvedSpillover`) and `DirectAttribution`; direct evidence for each invocation is always a subset of probes executed by that invocation.
+
+`allInvariants` is the conjunction of all nine invariants.
+
 ## Verification commands and results
 
 ### 1. Typecheck and tests (CI `formal-specs` parity)
@@ -113,13 +151,14 @@ for spec in specs/*.qnt; do
 done
 ```
 
-Results across all six `specs/*.qnt` files:
+Results across all eight `specs/*.qnt` files:
 
-- All six files pass `quint typecheck` and `quint run --max-samples=10000` with zero errors.
+- All eight files pass `quint typecheck` and `quint run --max-samples=10000` with zero errors.
 - `tia_runtime_dirty_init`: 1 passing (`dirtyInitCachedFrameCounterexampleTest`).
 - `tia_runtime_test`: 10 passing (9 deterministic scenario tests plus `randomizedAllInvariantsTest` over 10,000 samples).
 - `tia_runtime_itl_pooled`: 1 passing (`itlPooledWorkerCounterexampleTest`).
 - `tia_runtime_attribution_test`: 13 passing (12 deterministic scenario tests covering sequential isolation, retry retention and union, container shared setup, concurrent invocations, pooled worker task outliving test during another invocation, buffered write flushing during another invocation, delayed write drained after last invocation, whole-run scope fallback, narrow-scoped missing JVM crash and uncertain disappearance, unknown-scope missing JVM widening to whole run, and explicit delivery failures, plus `randomizedAllInvariantsTest` over 10,000 samples).
+- `tia_runtime_isolation_test`: 9 passing (8 deterministic scenario tests covering concurrent isolated contexts with multi-page allocation and unhit class skipping, pooled worker Spillover covering an earlier finished invocation without polluting Context 2, Spillover widening to `ScopeRun` for unknown external origin and explicit widening, one-time `<clinit>` shared execution evidence distinct from Spillover, 3-lock context-switch / collection / delivery interleaving without cyclic wait, cached-frame write across Reset with retry retention and union, and racing buffered write with delivery failures and quiescent `resetAll`, plus `randomizedAllInvariantsTest` over 10,000 samples).
 
 ### 2. Randomized simulation (10,000 samples)
 
@@ -172,6 +211,31 @@ Result (seed `0x7df0dcd87b8baf78`, Rust backend, 1,045 ms, 9,569 traces/s):
   - `witnessRetryUnion` (1 / 10,000 in the 100-step run below) and `witnessCleanSequentialIsolation` require long sequences without early JVM crashes or delivery failures; both are proved reachable via TLC BFS below and verified deterministically in `tia_runtime_attribution_test`.
 
 A deeper 10,000-sample run at `--max-steps=100` (seed `0xac6b5e71fd28c602`, 1,014 ms, 9,862 traces/s) also found no invariant violation and hit 10 of 11 witnesses (including `witnessRetryUnion`: 1 / 10,000).
+
+#### `tia_runtime_isolation`
+
+```bash
+quint run specs/tia_runtime_isolation.qnt \
+  --invariants quiescentCollectionLossless quiescentReclamation noCyclicLockWait snapshotRetentionAndImmutability evidenceCompletenessSafety hitsOnlyForLoadedClasses attributionSoundness attemptRetentionAndUnion perContextIsolationAndClinitSeparation \
+  --witnesses witnessConcurrentContextsIsolated witnessMultiPageAllocation witnessPooledWorkerSpillover witnessSpilloverWholeRun witnessSharedClinit witnessContextSwitchLockInterleaving witnessCachedWriteAcrossReset witnessRacingWriteUnknown witnessRetryUnion witnessDeliveryFailure witnessUnhitClassSkipped \
+  --max-samples=10000 --max-steps=60 --verbosity=1
+```
+
+Result (seed `0x4c37f2eaf7c1bfbb`, Rust backend, 14,467 ms, 691 traces/s):
+
+- No invariant counterexample found across 10,000 sampled traces up to 60 steps across all nine invariants.
+- Sampled witness counts (60 steps):
+  - `witnessMultiPageAllocation`: 2,839 / 10,000 (28.39%)
+  - `witnessPooledWorkerSpillover`: 1 / 10,000 (0.01%)
+  - `witnessSpilloverWholeRun`: 181 / 10,000 (1.81%)
+  - `witnessSharedClinit`: 15 / 10,000 (0.15%)
+  - `witnessContextSwitchLockInterleaving`: 8,563 / 10,000 (85.63%)
+  - `witnessCachedWriteAcrossReset`: 1,783 / 10,000 (17.83%)
+  - `witnessRacingWriteUnknown`: 367 / 10,000 (3.67%)
+  - `witnessDeliveryFailure`: 8,304 / 10,000 (83.04%)
+  - `witnessUnhitClassSkipped`: 9,345 / 10,000 (93.45%)
+- Deeper 10,000-sample run at `--max-steps=120` (seed `0x8b758a3e6e29558`, Rust backend, 32,965 ms, 303 traces/s) also found no invariant violation and additionally reached `witnessConcurrentContextsIsolated` (2 / 10,000), `witnessPooledWorkerSpillover` (40 / 10,000), `witnessSpilloverWholeRun` (796 / 10,000), and `witnessSharedClinit` (60 / 10,000). `witnessRetryUnion` requires a multi-attempt sequence with distinct hits and is verified deterministically in `tia_runtime_isolation_test` (`retryUnionAndCachedWriteAcrossResetTest`).
+- Each of the nine invariants was also checked independently in 10,000-sample simulations up to 60 steps with zero violations: `attributionSoundness` (16,805 ms, seed `0x48bdd988d5bf80e3`), `evidenceCompletenessSafety` (17,212 ms, seed `0x3bd7072fe53ec3c9`), `noCyclicLockWait` (18,014 ms, seed `0xa6069909731ef9f3`), `perContextIsolationAndClinitSeparation` (13,151 ms, seed `0x2a70dc7d1c459a19`), `quiescentCollectionLossless` (11,976 ms, seed `0x339ba2e9721cc146`), `quiescentReclamation` (14,147 ms, seed `0x4ca9da7f336dc424`), `snapshotRetentionAndImmutability` (10,734 ms, seed `0xe495f5d1d632a24e`), `attemptRetentionAndUnion` (11,468 ms, seed `0x47288689875c0dec`), and `hitsOnlyForLoadedClasses` (11,060 ms, seed `0xab445e56d77d5524`).
 
 ### 3. Bounded model checking (`quint verify`)
 
@@ -254,6 +318,38 @@ done
 | `negWitnessMissingJvmUncertainScoped` | Violated (reachable) | 7,596 ms | Missing JVM (uncertain) marks `ScopeJvm(2)` as `Unknown` while JVM 1 remains `Complete` |
 | `negWitnessCleanSequentialIsolation` | Violated (reachable) | 431,809 ms | Sequential tests without shared setup or background work stay isolated with `DirectAttribution` |
 | `negWitnessDeliveryFailure` | Violated (reachable) | 744 ms | Failed delivery records explicit `Incomplete` or `Unknown` completeness |
+
+#### `tia_runtime_isolation` safety invariants (Apalache `0.56.1`)
+
+```bash
+quint verify specs/tia_runtime_isolation.qnt \
+  --backend=apalache \
+  --invariant=allInvariants \
+  --max-steps=4
+```
+
+Result: `verified-bounded` within 4 steps (`[ok] No violation found`, 214,661 ms, 38 verification conditions across 32 transitions, `The outcome is: NoError`).
+
+#### `tia_runtime_isolation` exhaustive reachability witnesses (TLC `2.19`)
+
+```bash
+for w in \
+  negWitnessDeliveryFailure \
+  negWitnessCachedWriteAcrossReset \
+  negWitnessContextSwitchLockInterleaving \
+  negWitnessMultiPageAllocation; do
+  quint verify specs/tia_runtime_isolation.qnt --backend=tlc --invariant="$w"
+done
+```
+
+| Negated witness | TLC result | Min BFS depth | Time | Proves reachability of |
+| --- | --- | ---: | ---: | --- |
+| `negWitnessDeliveryFailure` | Violated (reachable) | 9 | 1,884 ms | Explicit `Incomplete` / `Unknown` completeness on delivery failure |
+| `negWitnessCachedWriteAcrossReset` | Violated (reachable) | 9 | 1,607 ms | Active frame write via cached probe array reference across Reset |
+| `negWitnessContextSwitchLockInterleaving` | Violated (reachable) | 9 | 2,436 ms | Context switch acquires `ContextLock` while `StoreLock` or `ConsumerLock` is held |
+| `negWitnessMultiPageAllocation` | Violated (reachable) | 11 | 14,408 ms | Lazy multi-page allocation across both classes in a per-context Probe table |
+
+Longer multi-phase reachability witnesses (`witnessConcurrentContextsIsolated`, `witnessPooledWorkerSpillover`, `witnessSpilloverWholeRun`, `witnessSharedClinit`, `witnessRacingWriteUnknown`, and `witnessRetryUnion`) are confirmed both in 10,000-sample randomized simulation (`--max-steps=120` above, except `witnessRetryUnion`) and deterministically in `tia_runtime_isolation_test`, with canonical ITF traces exported below.
 
 ### 4. Rejected-design counterexample: dirty marking at `$jacocoInit()`
 
@@ -352,3 +448,10 @@ Why the design fails:
 | `specs/traces/attribution_missing_jvm_unknown.itf.json` | Failure (#26) | 12 | JVM 2 disappears with uncertain status; reconciliation marks `ScopeJvm(2)` (`Invocation 3`) `Unknown` while JVM 1 remains `Complete` |
 | `specs/traces/rejected_itl_pooled_counterexample.itf.json` | Rejected design (#26) | 7 | Apalache 6-step counterexample where `InheritableThreadLocal` on a reused pooled worker misattributes Invocation 2's hit to Invocation 1 |
 | `specs/traces/rejected_itl_pooled_reuse.itf.json` | Rejected design (#26) | 8 | Deterministic counterexample where a pooled worker created during Invocation 1 retains stale `workerItl = SomeInv(1)` and drops Invocation 2's probe hit |
+| `specs/traces/isolation_concurrent_contexts.itf.json` | Nominal (#27) | 46 | Concurrent contexts write to separate paged Probe tables, allocate 2 pages, skip unhit class, and deliver `Complete` `DirectAttribution` with zero contamination |
+| `specs/traces/isolation_pooled_worker_spillover.itf.json` | Concurrency / Spillover (#27) | 51 | Pooled worker (`NoContext`) executes earlier Invocation 1's orphaned task during Invocation 2 into global Spillover without polluting Context 2; Spillover scope covers `{1, 2}` (`ScopeJvm`) |
+| `specs/traces/isolation_spillover_whole_run.itf.json` | Conservative fallback (#27) | 15 | Unbound thread hit without active context (`OriginExternalUnknown`) widens Spillover scope to `ScopeRun` covering all 3 invocations in the Test run |
+| `specs/traces/isolation_shared_clinit.itf.json` | Shared setup (#27) | 33 | One-time `<clinit>` triggered while Context 1 is active records into `clinitProbes` and delivers `SharedClinitAttribution(1)` covering `{1, 2}`, distinct from Spillover |
+| `specs/traces/isolation_context_switch_lock_order.itf.json` | Lock ordering (#27) | 35 | Consumer delivery (`ConsumerLock`), collector (`StoreLock` -> `ContextLock`), and context switch (`ContextLock`) form an acyclic 2-hop chain and unwind cleanly |
+| `specs/traces/isolation_retry_and_cached_reset.itf.json` | Retry / edge (#27) | 56 | Active frame writes to cached context table ref across Reset, failed Attempt 1 and passed Attempt 2 retain separate hits and union into `perTestAttemptUnion(1)` |
+| `specs/traces/isolation_racing_and_delivery_failures.itf.json` | Failure / race (#27) | 40 | Racing buffered write yields `Unknown`, delivery failures record `Incomplete` and `Unknown`, and quiescent `resetAll` reclaims all live probe tables |
