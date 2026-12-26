@@ -76,9 +76,8 @@ class BytecodeVerificationSupportTest {
 		final String name = PKG + "JvmVerifyErrorClass";
 		final byte[] invalidBytes = buildTypeErrorClass(name);
 
-		assertThrows(VerifyError.class,
-				() -> BytecodeVerificationSupport.verifyWithJvmLinker(name,
-						invalidBytes, java.util.Collections.emptyMap()));
+		assertThrows(VerifyError.class, () -> BytecodeVerificationSupport
+				.verifyWithJvmLinker(name, invalidBytes));
 	}
 
 	@Test
@@ -115,9 +114,8 @@ class BytecodeVerificationSupportTest {
 		assertThrows(AssertionError.class,
 				() -> BytecodeVerificationSupport.assertFramesMatchRecomputed(
 						name, corrupted, "java/lang/Object"));
-		assertThrows(VerifyError.class,
-				() -> BytecodeVerificationSupport.verifyWithJvmLinker(name,
-						corrupted, java.util.Collections.emptyMap()));
+		assertThrows(VerifyError.class, () -> BytecodeVerificationSupport
+				.verifyWithJvmLinker(name, corrupted));
 	}
 
 	@Test

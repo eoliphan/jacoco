@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.management.ManagementFactory;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,8 +71,7 @@ public final class BytecodeVerificationSupport {
 	public static void verifyPreInstrumentation(final String internalName,
 			final byte[] classBytes) {
 		try {
-			runCheckClassAdapter(internalName, classBytes,
-					Collections.emptyMap());
+			runCheckClassAdapter(internalName, classBytes);
 		} catch (final Throwable t) {
 			throw new GeneratedClassVerificationError(
 					"Pre-instrumentation ASM verification failed for "
@@ -81,8 +79,7 @@ public final class BytecodeVerificationSupport {
 					t);
 		}
 		try {
-			verifyWithJvmLinker(internalName, classBytes,
-					Collections.emptyMap());
+			verifyWithJvmLinker(internalName, classBytes);
 		} catch (final Throwable t) {
 			throw new GeneratedClassVerificationError(
 					"Pre-instrumentation JVM verification failed for "
@@ -105,10 +102,8 @@ public final class BytecodeVerificationSupport {
 	 */
 	public static void verifyPostInstrumentation(final String internalName,
 			final byte[] instrumentedBytes, final String superInternalName) {
-		runCheckClassAdapter(internalName, instrumentedBytes,
-				Collections.emptyMap());
-		verifyWithJvmLinker(internalName, instrumentedBytes,
-				Collections.emptyMap());
+		runCheckClassAdapter(internalName, instrumentedBytes);
+		verifyWithJvmLinker(internalName, instrumentedBytes);
 		assertFramesMatchRecomputed(internalName, instrumentedBytes,
 				superInternalName);
 	}
@@ -120,19 +115,12 @@ public final class BytecodeVerificationSupport {
 	 *            JVM internal class name
 	 * @param classBytes
 	 *            class bytes to check
-	 * @param companionClasses
-	 *            optional extra class definitions keyed by internal name
 	 */
 	public static void runCheckClassAdapter(final String internalName,
-			final byte[] classBytes,
-			final Map<String, byte[]> companionClasses) {
+			final byte[] classBytes) {
 		final DefiningClassLoader loader = new DefiningClassLoader(
 				BytecodeVerificationSupport.class.getClassLoader());
 		loader.register(internalName, classBytes);
-		for (final Map.Entry<String, byte[]> entry : companionClasses
-				.entrySet()) {
-			loader.register(entry.getKey(), entry.getValue());
-		}
 		final StringWriter sw = new StringWriter();
 		CheckClassAdapter.verify(InstrSupport.classReaderFor(classBytes),
 				loader, false, new PrintWriter(sw));
@@ -150,20 +138,13 @@ public final class BytecodeVerificationSupport {
 	 *            JVM internal class name
 	 * @param classBytes
 	 *            class bytes to verify
-	 * @param companionClasses
-	 *            optional companion class definitions keyed by internal name
 	 * @return the verified {@link Class} object
 	 */
 	public static Class<?> verifyWithJvmLinker(final String internalName,
-			final byte[] classBytes,
-			final Map<String, byte[]> companionClasses) {
+			final byte[] classBytes) {
 		final DefiningClassLoader loader = new DefiningClassLoader(
 				BytecodeVerificationSupport.class.getClassLoader());
 		loader.register(internalName, classBytes);
-		for (final Map.Entry<String, byte[]> entry : companionClasses
-				.entrySet()) {
-			loader.register(entry.getKey(), entry.getValue());
-		}
 		final Class<?> loaded = loader.defineAndLink(internalName);
 		// Force method/constructor metadata inspection as an additional check
 		// that verification completed without deferred linkage errors.
@@ -191,7 +172,8 @@ public final class BytecodeVerificationSupport {
 		final ClassWriter cw = new HierarchyAwareClassWriter(internalName,
 				superInternalName,
 				BytecodeVerificationSupport.class.getClassLoader());
-		InstrSupport.classReaderFor(instrumentedBytes).accept(cw, 0);
+		InstrSupport.classReaderFor(instrumentedBytes).accept(cw,
+				ClassReader.SKIP_FRAMES);
 		final byte[] recomputed = cw.toByteArray();
 		assertEquals(dumpWithoutMaxStack(recomputed),
 				dumpWithoutMaxStack(instrumentedBytes),

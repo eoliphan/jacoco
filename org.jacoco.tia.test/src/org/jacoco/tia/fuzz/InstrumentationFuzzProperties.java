@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.jacoco.tia.fuzz.FuzzClassSpec.BodyKind;
@@ -375,12 +376,28 @@ class InstrumentationFuzzProperties {
 		}
 	}
 
-	private static ProbeParityVerifier.ParityResult verifyStaticPipeline(
+	private static void verifyStaticPipeline(final FuzzClassSpec spec,
+			final String prefix) throws Exception {
+		final String internalName = FUZZ_PKG + prefix
+				+ CLASS_SEQ.getAndIncrement();
+		final byte[] original = FuzzClassGenerator.generate(spec, internalName);
+		verifyStaticBytes(spec, internalName, original);
+	}
+
+	private static void verifyFullPipelineWithExecution(
 			final FuzzClassSpec spec, final String prefix) throws Exception {
 		final String internalName = FUZZ_PKG + prefix
 				+ CLASS_SEQ.getAndIncrement();
 		final byte[] original = FuzzClassGenerator.generate(spec, internalName);
+		final ProbeParityVerifier.ParityResult parity = verifyStaticBytes(spec,
+				internalName, original);
+		EntryHitExecutionVerifier.verifyAllEligibleMethodsRecordEntryHit(spec,
+				internalName, original, parity);
+	}
 
+	private static ProbeParityVerifier.ParityResult verifyStaticBytes(
+			final FuzzClassSpec spec, final String internalName,
+			final byte[] original) throws Exception {
 		// Separate generator verification before instrumentation.
 		BytecodeVerificationSupport.verifyPreInstrumentation(internalName,
 				original);
@@ -397,30 +414,7 @@ class InstrumentationFuzzProperties {
 				parity.getStandardInstrumentedBytes(), superName);
 		BytecodeVerificationSupport.verifyPostInstrumentation(internalName,
 				parity.getEntryInstrumentedBytes(), superName);
-
 		return parity;
-	}
-
-	private static void verifyFullPipelineWithExecution(
-			final FuzzClassSpec spec, final String prefix) throws Exception {
-		final String internalName = FUZZ_PKG + prefix
-				+ CLASS_SEQ.getAndIncrement();
-		final byte[] original = FuzzClassGenerator.generate(spec, internalName);
-
-		BytecodeVerificationSupport.verifyPreInstrumentation(internalName,
-				original);
-
-		final ProbeParityVerifier.ParityResult parity = ProbeParityVerifier
-				.verify(internalName, original);
-
-		final String superName = spec.classKind().superInternalName();
-		BytecodeVerificationSupport.verifyPostInstrumentation(internalName,
-				parity.getStandardInstrumentedBytes(), superName);
-		BytecodeVerificationSupport.verifyPostInstrumentation(internalName,
-				parity.getEntryInstrumentedBytes(), superName);
-
-		EntryHitExecutionVerifier.verifyAllEligibleMethodsRecordEntryHit(spec,
-				internalName, original, parity);
 	}
 
 	private static MethodSpec abstractMethod(final String name) {
@@ -455,7 +449,7 @@ class InstrumentationFuzzProperties {
 	static class SeedRetentionProbe {
 
 		static volatile boolean failOnNextRun = false;
-		static final List<FuzzClassSpec> observedSpecs = new ArrayList<>();
+		static final List<FuzzClassSpec> observedSpecs = new CopyOnWriteArrayList<>();
 		static volatile FuzzClassSpec lastFailingSpec = null;
 
 		@Provide

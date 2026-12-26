@@ -17,7 +17,6 @@ import java.util.List;
 import org.jacoco.core.internal.instr.InstrSupport;
 import org.jacoco.tia.fuzz.FuzzClassSpec.BodyKind;
 import org.jacoco.tia.fuzz.FuzzClassSpec.CfgBlockKind;
-import org.jacoco.tia.fuzz.FuzzClassSpec.ClassKind;
 import org.jacoco.tia.fuzz.FuzzClassSpec.ClinitSpec;
 import org.jacoco.tia.fuzz.FuzzClassSpec.ConstructorSpec;
 import org.jacoco.tia.fuzz.FuzzClassSpec.HandlerAtStartKind;

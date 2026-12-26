@@ -97,11 +97,6 @@ public record FuzzClassSpec(ClassKind classKind, int bytecodeVersion,
 					|| this == CONCRETE_SYNC_STATIC;
 		}
 
-		public boolean isPrivate() {
-			return this == INTERFACE_PRIVATE_INSTANCE
-					|| this == INTERFACE_PRIVATE_STATIC;
-		}
-
 		public int accessFlags() {
 			return switch (this) {
 			case ABSTRACT -> Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT;
