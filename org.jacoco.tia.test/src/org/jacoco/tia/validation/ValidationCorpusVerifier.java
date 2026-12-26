@@ -869,8 +869,16 @@ public final class ValidationCorpusVerifier {
 			if (line.startsWith("testClass=")) {
 				testClass = line.substring("testClass=".length());
 			} else if (line.startsWith("entryProbes=")) {
-				entryProbes = Boolean
-						.valueOf(line.substring("entryProbes=".length()));
+				final String rawFlag = line.substring("entryProbes=".length());
+				if ("true".equals(rawFlag)) {
+					entryProbes = Boolean.TRUE;
+				} else if ("false".equals(rawFlag)) {
+					entryProbes = Boolean.FALSE;
+				} else {
+					failures.add("Invalid entryProbes value '" + rawFlag
+							+ "' in " + file);
+					return null;
+				}
 			} else if (line.startsWith("probeCount.")) {
 				final int eq = line.indexOf('=');
 				if (eq > "probeCount.".length()) {
@@ -917,6 +925,11 @@ public final class ValidationCorpusVerifier {
 	private static int compareProbeCounts(final String suiteClassName,
 			final Map<String, Integer> offProbes,
 			final Map<String, Integer> onProbes, final List<String> failures) {
+		if (offProbes.isEmpty()) {
+			failures.add("No instrumented classes recorded in " + suiteClassName
+					+ " coverage snapshot (entryProbes=false)");
+			return 0;
+		}
 		int entrySlots = 0;
 		for (final Map.Entry<String, Integer> entry : offProbes.entrySet()) {
 			final String cls = entry.getKey();

@@ -46,10 +46,25 @@ if [ "$skip_verifier_compile" != "true" ] || [ ! -f "$verifier_class_file" ]; th
     -Djacoco.skip=true
 fi
 
-modules="$(java -cp "$verifier_classes" \
+rm -rf "$out_dir"
+mkdir -p "$out_dir/off-surefire" "$out_dir/on-surefire" "$out_dir/off-coverage" "$out_dir/on-coverage"
+out_dir_abs="$(cd "$out_dir" && pwd)"
+
+if ! modules="$(java -cp "$verifier_classes" \
   org.jacoco.tia.validation.ValidationCorpusVerifier discover \
   --repo-root="$repo_root" \
-  --bytecode-version="$bytecode_version")"
+  --bytecode-version="$bytecode_version" 2> "${out_dir_abs}/discovery-errors.txt")"; then
+  cat "${out_dir_abs}/discovery-errors.txt" >&2
+  {
+    echo "### Validation corpus discovery failed (bytecode ${bytecode_version})"
+    echo ""
+    echo '```'
+    cat "${out_dir_abs}/discovery-errors.txt"
+    echo '```'
+  } > "${out_dir_abs}/validation-corpus-summary.md"
+  exit 1
+fi
+rm -f "${out_dir_abs}/discovery-errors.txt"
 
 if [ -z "$modules" ]; then
   echo "ERROR: No eligible validation modules discovered for bytecode.version=${bytecode_version}" >&2
@@ -57,10 +72,6 @@ if [ -z "$modules" ]; then
 fi
 
 IFS=',' read -r -a module_list <<< "$modules"
-
-rm -rf "$out_dir"
-mkdir -p "$out_dir/off-surefire" "$out_dir/on-surefire" "$out_dir/off-coverage" "$out_dir/on-coverage"
-out_dir_abs="$(cd "$out_dir" && pwd)"
 
 printf '%s\n' "${module_list[@]}" > "${out_dir_abs}/discovered-modules.txt"
 

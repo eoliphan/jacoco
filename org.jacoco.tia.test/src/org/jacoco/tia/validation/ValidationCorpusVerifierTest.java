@@ -253,6 +253,39 @@ class ValidationCorpusVerifierTest {
 	}
 
 	@Test
+	void fails_when_coverage_snapshot_has_invalid_entry_probes_flag_or_no_probe_counts()
+			throws Exception {
+		final Path repo = createSyntheticRepo(true);
+		final Path artifacts = tempDir.resolve("artifacts");
+		populatePassingArtifacts(artifacts, 25);
+
+		writeFile(artifacts.resolve(
+				"off-coverage/org.jacoco.core.test.validation.java5.ExceptionsTest.txt"),
+				"testClass=org.jacoco.core.test.validation.java5.ExceptionsTest\n"
+						+ "entryProbes=invalid\n"
+						+ "probeCount.org/jacoco/core/test/validation/java5/targets/ExceptionsTarget=10\n"
+						+ "---COVERAGE---\n"
+						+ "bundle ExceptionsTest insn=0/20 branch=0/2 line=0/5 complexity=0/2 method=0/2 class=0/1\n");
+		writeFile(artifacts.resolve(
+				"off-coverage/org.jacoco.core.test.validation.kotlin.KotlinSampleTest.txt"),
+				"testClass=org.jacoco.core.test.validation.kotlin.KotlinSampleTest\n"
+						+ "entryProbes=false\n" + "---COVERAGE---\n"
+						+ "bundle KotlinSampleTest insn=0/12 branch=0/0 line=0/3 complexity=0/1 method=0/1 class=0/1\n");
+
+		final ValidationCorpusVerifier.VerificationResult result = ValidationCorpusVerifier
+				.verify(repo, 25, artifacts.resolve("off-surefire"),
+						artifacts.resolve("on-surefire"),
+						artifacts.resolve("off-coverage"),
+						artifacts.resolve("on-coverage"));
+
+		assertFalse(result.isPassed());
+		assertTrue(result.failures().stream()
+				.anyMatch(msg -> msg.contains("Invalid entryProbes value")));
+		assertTrue(result.failures().stream()
+				.anyMatch(msg -> msg.contains("No instrumented classes")));
+	}
+
+	@Test
 	void cli_discover_and_verify_write_expected_outputs() throws Exception {
 		final Path repo = createSyntheticRepo(true);
 		final Path artifacts = tempDir.resolve("artifacts");
