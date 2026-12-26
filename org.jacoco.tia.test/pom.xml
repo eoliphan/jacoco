@@ -240,8 +240,9 @@
       <id>pitest</id>
       <properties>
         <jacoco.skip>true</jacoco.skip>
-        <targetClasses>org.jacoco.tia.ProbeHits</targetClasses>
+        <targetClasses>org.jacoco.tia.ProbeHits,org.jacoco.core.data.ExecutionData,org.jacoco.core.data.ExecutionDataStore,org.jacoco.core.data.ProbeScanner,org.jacoco.core.data.ProbeScannerJava21,org.jacoco.core.runtime.RuntimeData,org.jacoco.core.runtime.CollectionOutcome,org.jacoco.core.runtime.DeliveryOutcome,org.jacoco.core.runtime.EvidenceCompleteness,org.jacoco.core.runtime.ExecutionDataSnapshot,org.jacoco.core.runtime.UncertaintyScope</targetClasses>
         <targetTests>org.jacoco.tia.*Test,org.jacoco.tia.*Properties</targetTests>
+        <pitest.mutationThreshold>90</pitest.mutationThreshold>
       </properties>
       <build>
         <plugins>
@@ -270,9 +271,15 @@
                 <param>*_jcstress</param>
                 <param>*_jcstress_*</param>
               </excludedClasses>
+              <!-- Untouched upstream ASM probe-access emitters on RuntimeData; covered by org.jacoco.core.test. -->
+              <excludedMethods>
+                <param>generateArgumentArray</param>
+                <param>generateAccessCall</param>
+              </excludedMethods>
               <additionalSources>
                 <param>../org.jacoco.tia/src</param>
                 <param>../org.jacoco.core/src</param>
+                <param>../org.jacoco.core/src-java21</param>
               </additionalSources>
               <outputFormats>
                 <param>HTML</param>
@@ -280,6 +287,7 @@
               </outputFormats>
               <timestampedReports>false</timestampedReports>
               <failWhenNoMutations>true</failWhenNoMutations>
+              <mutationThreshold>${pitest.mutationThreshold}</mutationThreshold>
             </configuration>
             <executions>
               <execution>

@@ -311,17 +311,19 @@ quint test specs/tia_runtime.qnt
 quint run specs/tia_runtime.qnt --invariant=tiaSoundness --max-samples=10000
 quint verify specs/tia_runtime.qnt --invariant=tiaSoundness --backend=apalache
 
-# 7. PIT mutation testing (bounded TIA or core target; report in org.jacoco.tia.test/target/pit-reports/)
+# 7. PIT mutation testing (touched runtime/data classes + TIA production logic; >= 90% threshold; report in org.jacoco.tia.test/target/pit-reports/)
+# See docs/runtime-collection-verification.md for scope, counts, and justified exclusions.
 ./mvnw verify -Ptia-fork,pitest -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true
-# Override targetClasses (and optionally targetTests) to mutate a named core or TIA class:
+# Override targetClasses (and optionally targetTests / pitest.mutationThreshold) to mutate a named core or TIA class:
 ./mvnw verify -Ptia-fork,pitest -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true \
   -DtargetClasses=org.jacoco.core.data.ExecutionData
 
 # 8. OpenJDK jcstress concurrency suite (outcomes in org.jacoco.tia.test/target/jcstress-results/)
+# See docs/runtime-collection-verification.md for outcome explanations aligned with ADR-0011.
 ./mvnw verify -Ptia-fork,jcstress -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true
 # Override preset mode or test regex (e.g. default/tough mode or a single stress class):
 ./mvnw verify -Ptia-fork,jcstress -pl org.jacoco.tia.test -am -Djacoco.skip=true -Dmaven.javadoc.skip=true \
-  -Djcstress.mode=default -Djcstress.test=VolatilePublicationSmokeStress
+  -Djcstress.mode=default -Djcstress.test=ProbeWriteVsCollectNonQuiescentStress
 ```
 
 ---
