@@ -70,7 +70,7 @@ Key assumptions:
     - `witnessZeroHitTailAvailable`
     - `witnessSameCountDifferentMeaningRejected`
     - `witnessDifferentCountPrefixCompatible`
-  - Deterministic scenario tests (11 `run ...Test` definitions):
+  - Scenario and randomized CI tests (12 `run ...Test` definitions):
     - `emptyStdAndEmptyTailTest`
     - `emptyStdAndNonemptyTailTest`
     - `backwardForestInferenceAndNonInterferenceTest`
@@ -82,6 +82,7 @@ Key assumptions:
     - `differentCountStandardPrefixCompatibleTest`
     - `classIdentityMismatchRejectedTest`
     - `absentExecutionDataTest`
+    - `randomizedAllInvariantsTest` (checks `typeOK and allInvariants` across 20 transitions in `quint test` for CI parity)
 - Rejected design modules (each with its own `init`, `step`, and failing invariant):
   - `probe_algebra_rejected_prefix_entry` (`rejectedPrefixStandardNonInterference`): prefix-placed entry probes shift standard Probe IDs and corrupt stock coverage.
   - `probe_algebra_rejected_entry_folded_into_std` (`rejectedFoldedStandardNonInterference`): folding tail Method-entry hits into standard counters perturbs standard coverage on implicit-exception aborts.
@@ -92,7 +93,7 @@ Key assumptions:
 
 All commands run from the repository root with Quint `0.32.0`.
 
-### 1. Typecheck and Deterministic Scenario Tests
+### 1. Typecheck, Scenario, and Randomized CI Tests
 
 ```bash
 quint typecheck specs/probe_algebra.qnt
@@ -100,7 +101,7 @@ quint test specs/probe_algebra.qnt
 ```
 
 - `quint typecheck`: passed with 0 errors across all 6 modules (`probe_algebra_model`, `probe_algebra`, and 4 rejected-design modules).
-- `quint test`: 11 passing scenario tests (`464ms`).
+- `quint test`: 12 passing tests (`132,408ms`, 11 deterministic scenario tests plus `randomizedAllInvariantsTest` over 10,000 randomized 20-step traces checking `typeOK and allInvariants`).
 
 ### 2. Simulation (10,000 Samples, Invariants, and Witnesses)
 
@@ -173,5 +174,5 @@ Each rejected design lives in its own module with its own `init`, `step`, and fa
 
 ## Maintenance Rule
 
-Update [`specs/probe_algebra.qnt`](probe_algebra.qnt) and re-run the commands above before changing tail probe layout rules, probe layout compatibility checks, or method-entry observation handling in Java (`#6`, `#10`, `#29`).
+Update [`specs/probe_algebra.qnt`](probe_algebra.qnt) and re-run the commands above before extending the model for filter composition (`#29`) or changing tail probe layout rules, probe layout compatibility checks, or method-entry observation handling in Java (`#6`, `#10`, `#47`).
 

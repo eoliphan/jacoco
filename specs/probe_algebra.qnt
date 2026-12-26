@@ -1681,6 +1681,14 @@ module probe_algebra {
       }
     })
 
+  // Scenario 12: Randomized safety invariant check executed by `quint test` in CI
+  // (`formal-specs` invokes `quint run` without `--invariant`, so this ensures CI
+  // checks `typeOK` and all 7 safety invariants across 10,000 randomized traces).
+  run randomizedAllInvariantsTest =
+    init
+      .expect(typeOK and allInvariants)
+      .then(20.reps(_ => step.expect(typeOK and allInvariants)))
+
 }
 
 // ===========================================================================
