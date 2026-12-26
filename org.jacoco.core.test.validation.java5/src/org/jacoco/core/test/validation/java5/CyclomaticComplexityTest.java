@@ -31,6 +31,7 @@ import org.jacoco.core.runtime.IRuntime;
 import org.jacoco.core.runtime.RuntimeData;
 import org.jacoco.core.runtime.SystemPropertiesRuntime;
 import org.jacoco.core.test.TargetLoader;
+import org.jacoco.core.test.validation.ValidationTestBase;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -255,7 +256,9 @@ public class CyclomaticComplexityTest {
 	private void instrument(final Class<? extends Target> clazz)
 			throws Exception {
 		bytes = TargetLoader.getClassDataAsBytes(clazz);
-		final byte[] instrumented = new Instrumenter(runtime).instrument(bytes,
+		final Instrumenter instrumenter = new Instrumenter(runtime);
+		instrumenter.setEntryProbes(ValidationTestBase.isEntryProbesEnabled());
+		final byte[] instrumented = instrumenter.instrument(bytes,
 				"TestTarget");
 		final TargetLoader loader = new TargetLoader();
 		target = (Target) loader.add(clazz, instrumented).newInstance();

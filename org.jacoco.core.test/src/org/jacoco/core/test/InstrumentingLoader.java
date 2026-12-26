@@ -33,20 +33,37 @@ public final class InstrumentingLoader extends ClassLoader {
 
 	private final RuntimeData data;
 	private final Instrumenter instrumenter;
+	private final boolean entryProbes;
 
 	public InstrumentingLoader(IRuntime runtime, String scope,
 			ClassLoader delegate) throws Exception {
+		this(runtime, scope, delegate, false);
+	}
+
+	public InstrumentingLoader(IRuntime runtime, String scope,
+			ClassLoader delegate, boolean entryProbes) throws Exception {
 		this.runtime = runtime;
 		this.scope = scope;
 		this.delegate = delegate;
 		this.data = new RuntimeData();
 		runtime.startup(data);
 		this.instrumenter = new Instrumenter(runtime);
+		this.instrumenter.setEntryProbes(entryProbes);
+		this.entryProbes = entryProbes;
 	}
 
 	public InstrumentingLoader(Class<?> target) throws Exception {
+		this(target, false);
+	}
+
+	public InstrumentingLoader(Class<?> target, boolean entryProbes)
+			throws Exception {
 		this(new SystemPropertiesRuntime(), target.getPackage().getName(),
-				target.getClassLoader());
+				target.getClassLoader(), entryProbes);
+	}
+
+	public boolean isEntryProbes() {
+		return entryProbes;
 	}
 
 	@Override

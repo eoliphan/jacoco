@@ -16,19 +16,31 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.io.Writer;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 import org.jacoco.core.analysis.Analyzer;
 import org.jacoco.core.analysis.CoverageBuilder;
 import org.jacoco.core.analysis.IBundleCoverage;
+import org.jacoco.core.analysis.IClassCoverage;
 import org.jacoco.core.analysis.ICounter;
+import org.jacoco.core.analysis.ICoverageNode;
 import org.jacoco.core.analysis.ILine;
+import org.jacoco.core.analysis.IMethodCoverage;
+import org.jacoco.core.analysis.IPackageCoverage;
+import org.jacoco.core.analysis.ISourceFileCoverage;
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
 import org.jacoco.core.data.SessionInfo;
@@ -57,7 +69,31 @@ import org.objectweb.asm.util.TraceClassVisitor;
  */
 public abstract class ValidationTestBase {
 
+	public static final String ENTRY_PROBES_PROPERTY = "jacoco.validation.entryprobes";
+
+	public static final String COVERAGE_SNAPSHOT_DIR_PROPERTY = "jacoco.validation.coverage.dir";
+
 	protected static final boolean isJDKCompiler = Compiler.DETECT.isJDK();
+
+	public static boolean isEntryProbesEnabled() {
+		return parseEntryProbesFlag(System.getProperty(ENTRY_PROBES_PROPERTY));
+	}
+
+	static boolean parseEntryProbesFlag(final String rawValue) {
+		if (rawValue == null) {
+			return false;
+		}
+		final String trimmed = rawValue.trim();
+		if (trimmed.length() == 0 || "false".equals(trimmed)) {
+			return false;
+		}
+		if ("true".equals(trimmed)) {
+			return true;
+		}
+		throw new IllegalArgumentException(
+				"Invalid value for " + ENTRY_PROBES_PROPERTY + ": '" + rawValue
+						+ "' (expected 'true' or 'false')");
+	}
 
 	private static final String[] STATUS_NAME = new String[4];
 
@@ -98,7 +134,7 @@ public abstract class ValidationTestBase {
 	}
 
 	private ExecutionDataStore execute() throws Exception {
-		loader = new InstrumentingLoader(target);
+		loader = new InstrumentingLoader(target, isEntryProbesEnabled());
 		loader.setDefaultAssertionStatus(true);
 		run(loader.loadClass(target.getName()));
 		return loader.collect();
@@ -125,6 +161,151 @@ public abstract class ValidationTestBase {
 		final String testClassSimpleName = getClass().getSimpleName();
 		bundle = builder.getBundle(testClassSimpleName);
 		source = Source.load(target, bundle);
+		writeCoverageSnapshotIfRequested(store);
+	}
+
+	private void writeCoverageSnapshotIfRequested(
+			final ExecutionDataStore store) throws IOException {
+		final String snapshotDirPath = System
+				.getProperty(COVERAGE_SNAPSHOT_DIR_PROPERTY);
+		if (snapshotDirPath == null || snapshotDirPath.trim().length() == 0) {
+			return;
+		}
+		final File dir = new File(snapshotDirPath.trim());
+		if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
+			throw new IOException(
+					"Failed to create coverage snapshot directory: " + dir);
+		}
+		final File out = new File(dir, getClass().getName() + ".txt");
+		final String content = formatCoverageSnapshot(getClass().getName(),
+				loader.isEntryProbes(), store, bundle);
+		final Writer writer = new OutputStreamWriter(new FileOutputStream(out),
+				"UTF-8");
+		try {
+			writer.write(content);
+		} finally {
+			writer.close();
+		}
+	}
+
+	static String formatCoverageSnapshot(final String testClassName,
+			final boolean entryProbes, final ExecutionDataStore store,
+			final IBundleCoverage bundleCoverage) {
+		final StringBuilder sb = new StringBuilder();
+		sb.append("testClass=").append(testClassName).append('\n');
+		sb.append("entryProbes=").append(entryProbes).append('\n');
+
+		final TreeMap<String, Integer> probeCounts = new TreeMap<String, Integer>();
+		for (final ExecutionData data : store.getContents()) {
+			probeCounts.put(data.getName(),
+					Integer.valueOf(data.getProbes().length));
+		}
+		for (final Map.Entry<String, Integer> entry : probeCounts.entrySet()) {
+			sb.append("probeCount.").append(entry.getKey()).append('=')
+					.append(entry.getValue()).append('\n');
+		}
+
+		sb.append("---COVERAGE---\n");
+		appendNode(sb, "bundle", bundleCoverage.getName(), bundleCoverage);
+
+		final List<IPackageCoverage> packages = new ArrayList<IPackageCoverage>(
+				bundleCoverage.getPackages());
+		Collections.sort(packages, new Comparator<IPackageCoverage>() {
+			public int compare(final IPackageCoverage a,
+					final IPackageCoverage b) {
+				return a.getName().compareTo(b.getName());
+			}
+		});
+		for (final IPackageCoverage pkg : packages) {
+			appendNode(sb, "package", pkg.getName(), pkg);
+
+			final List<IClassCoverage> classes = new ArrayList<IClassCoverage>(
+					pkg.getClasses());
+			Collections.sort(classes, new Comparator<IClassCoverage>() {
+				public int compare(final IClassCoverage a,
+						final IClassCoverage b) {
+					return a.getName().compareTo(b.getName());
+				}
+			});
+			for (final IClassCoverage cls : classes) {
+				appendNode(sb, "class", cls.getName(), cls);
+
+				final List<IMethodCoverage> methods = new ArrayList<IMethodCoverage>(
+						cls.getMethods());
+				Collections.sort(methods, new Comparator<IMethodCoverage>() {
+					public int compare(final IMethodCoverage a,
+							final IMethodCoverage b) {
+						final int nameCmp = a.getName().compareTo(b.getName());
+						if (nameCmp != 0) {
+							return nameCmp;
+						}
+						return a.getDesc().compareTo(b.getDesc());
+					}
+				});
+				for (final IMethodCoverage method : methods) {
+					appendNode(sb, "method",
+							method.getName() + method.getDesc(), method);
+				}
+			}
+
+			final List<ISourceFileCoverage> sourceFiles = new ArrayList<ISourceFileCoverage>(
+					pkg.getSourceFiles());
+			Collections.sort(sourceFiles,
+					new Comparator<ISourceFileCoverage>() {
+						public int compare(final ISourceFileCoverage a,
+								final ISourceFileCoverage b) {
+							return a.getName().compareTo(b.getName());
+						}
+					});
+			for (final ISourceFileCoverage src : sourceFiles) {
+				appendNode(sb, "sourcefile", src.getName(), src);
+				final int first = src.getFirstLine();
+				final int last = src.getLastLine();
+				if (first >= 0 && last >= first) {
+					for (int nr = first; nr <= last; nr++) {
+						final ILine line = src.getLine(nr);
+						if (line.getStatus() != ICounter.EMPTY) {
+							sb.append("line ").append(nr).append(" insn=")
+									.append(line.getInstructionCounter()
+											.getMissedCount())
+									.append('/')
+									.append(line.getInstructionCounter()
+											.getCoveredCount())
+									.append(" branch=")
+									.append(line.getBranchCounter()
+											.getMissedCount())
+									.append('/').append(line.getBranchCounter()
+											.getCoveredCount())
+									.append('\n');
+						}
+					}
+				}
+			}
+		}
+		return sb.toString();
+	}
+
+	private static void appendNode(final StringBuilder sb, final String kind,
+			final String name, final ICoverageNode node) {
+		sb.append(kind).append(' ').append(name).append(" insn=")
+				.append(node.getInstructionCounter().getMissedCount())
+				.append('/')
+				.append(node.getInstructionCounter().getCoveredCount())
+				.append(" branch=")
+				.append(node.getBranchCounter().getMissedCount()).append('/')
+				.append(node.getBranchCounter().getCoveredCount())
+				.append(" line=").append(node.getLineCounter().getMissedCount())
+				.append('/').append(node.getLineCounter().getCoveredCount())
+				.append(" complexity=")
+				.append(node.getComplexityCounter().getMissedCount())
+				.append('/')
+				.append(node.getComplexityCounter().getCoveredCount())
+				.append(" method=")
+				.append(node.getMethodCounter().getMissedCount()).append('/')
+				.append(node.getMethodCounter().getCoveredCount())
+				.append(" class=")
+				.append(node.getClassCounter().getMissedCount()).append('/')
+				.append(node.getClassCounter().getCoveredCount()).append('\n');
 	}
 
 	private void analyze(final Analyzer analyzer, final String className)
