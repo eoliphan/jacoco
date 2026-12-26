@@ -70,8 +70,8 @@ class ProbeMappingCacheProperties {
 	}
 
 	private record FixtureData(byte[] classBytes, long classId,
-			String className, int stdProbeCount, int totalClassesProbeCount,
-			ProbeLayoutFingerprint fpNone, ProbeLayoutFingerprint fpClasses) {
+			String className, int stdProbeCount, int totalSelectiveProbeCount,
+			ProbeLayoutFingerprint fpNone, ProbeLayoutFingerprint fpSelective) {
 	}
 
 	private static final List<FixtureData> CORPUS = List.of(
@@ -101,15 +101,15 @@ class ProbeMappingCacheProperties {
 					.count(reader,
 							org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
 					.getCount();
-			final int classesCount = ProbeCounter.count(reader,
-					org.jacoco.core.internal.flow.EntryProbePolicy.CLASSES)
+			final int selectiveCount = ProbeCounter.count(reader,
+					org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE)
 					.getCount();
 			final ProbeLayoutFingerprint fpNone = ProbeLayoutFingerprint
 					.compute(bytes, EntryProbePolicy.NONE);
-			final ProbeLayoutFingerprint fpClasses = ProbeLayoutFingerprint
-					.compute(bytes, EntryProbePolicy.CLASSES);
+			final ProbeLayoutFingerprint fpSelective = ProbeLayoutFingerprint
+					.compute(bytes, EntryProbePolicy.SELECTIVE);
 			return new FixtureData(bytes, classId, className, stdCount,
-					classesCount, fpNone, fpClasses);
+					selectiveCount, fpNone, fpSelective);
 		} catch (final IOException e) {
 			throw new AssertionError("Failed to load fixture " + type.getName(),
 					e);
@@ -158,12 +158,12 @@ class ProbeMappingCacheProperties {
 			@ForAll final long seed) throws IOException {
 		final FixtureData fixture = CORPUS.get(fixtureIndex);
 		final Random rng = new Random(seed);
-		final boolean[] probes = new boolean[fixture.totalClassesProbeCount];
+		final boolean[] probes = new boolean[fixture.totalSelectiveProbeCount];
 		for (int i = 0; i < fixture.stdProbeCount; i++) {
 			probes[i] = rng.nextInt(100) < stdDensity;
 		}
 		boolean anyTailHit = false;
-		for (int i = fixture.stdProbeCount; i < fixture.totalClassesProbeCount; i++) {
+		for (int i = fixture.stdProbeCount; i < fixture.totalSelectiveProbeCount; i++) {
 			final boolean hit = rng.nextInt(100) < tailDensity;
 			probes[i] = hit;
 			anyTailHit |= hit;
@@ -171,7 +171,7 @@ class ProbeMappingCacheProperties {
 
 		final ProbeEvidence evidence = ProbeEvidence.from(
 				new ExecutionData(fixture.classId, fixture.className, probes),
-				EntryProbePolicy.CLASSES, fixture.fpClasses);
+				EntryProbePolicy.SELECTIVE, fixture.fpSelective);
 		final ProbeMappingResult result = SHARED_STANDARD_CACHE
 				.resolve(fixture.classBytes, FilterPolicy.STANDARD, evidence);
 		final ProbeMappingResult.Resolved resolved = assertInstanceOf(
@@ -180,9 +180,9 @@ class ProbeMappingCacheProperties {
 		final Set<MethodId> expectedStandard = ProbeMappingCacheTest
 				.stockHitMethods(fixture.classBytes, probes);
 		assertEquals(expectedStandard, resolved.hitMethods(),
-				"Standard mismatch under CLASSES for " + fixture.className);
+				"Standard mismatch under SELECTIVE for " + fixture.className);
 
-		final boolean hasTail = fixture.totalClassesProbeCount > fixture.stdProbeCount;
+		final boolean hasTail = fixture.totalSelectiveProbeCount > fixture.stdProbeCount;
 		assertEquals(hasTail, resolved.entryEvidenceAvailable());
 		assertEquals(anyTailHit, !resolved.enteredMethods().isEmpty());
 	}

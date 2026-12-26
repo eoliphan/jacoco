@@ -25,14 +25,16 @@ public enum EntryProbePolicy {
 
 	/**
 	 * Standard probes followed by tail-appended method-entry probes for
-	 * executable methods in eligible classes.
+	 * eligible executable methods in non-module classes and interfaces,
+	 * skipping proven-safe straight-line constant or empty returns.
 	 */
-	CLASSES;
+	SELECTIVE;
 
 	org.jacoco.core.internal.flow.EntryProbePolicy toCorePolicy() {
 		return switch (this) {
 		case NONE -> org.jacoco.core.internal.flow.EntryProbePolicy.NONE;
-		case CLASSES -> org.jacoco.core.internal.flow.EntryProbePolicy.CLASSES;
+		case SELECTIVE ->
+			org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE;
 		};
 	}
 

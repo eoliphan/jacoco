@@ -373,17 +373,16 @@ class ProbeMappingCacheTest {
 				.count(reader,
 						org.jacoco.core.internal.flow.EntryProbePolicy.NONE)
 				.getCount();
-		final int totalWithEntry = ProbeCounter
-				.count(reader,
-						org.jacoco.core.internal.flow.EntryProbePolicy.CLASSES)
+		final int totalWithEntry = ProbeCounter.count(reader,
+				org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE)
 				.getCount();
 		assertTrue(totalWithEntry > stdCount);
 
 		final ProbeLayoutFingerprint fpNone = ProbeLayoutFingerprint
 				.compute(classBytes, EntryProbePolicy.NONE);
-		final ProbeLayoutFingerprint fpClasses = ProbeLayoutFingerprint
-				.compute(classBytes, EntryProbePolicy.CLASSES);
-		assertNotEquals(fpNone, fpClasses);
+		final ProbeLayoutFingerprint fpSelective = ProbeLayoutFingerprint
+				.compute(classBytes, EntryProbePolicy.SELECTIVE);
+		assertNotEquals(fpNone, fpSelective);
 
 		final ProbeMappingCache cache = new ProbeMappingCache();
 		final ProbeEvidence noneEvidence = ProbeEvidence.from(
@@ -404,15 +403,15 @@ class ProbeMappingCacheTest {
 		assertEquals(0L, cache.stats().hits());
 
 		// Entry probe policy change never reuses NONE entry
-		final ProbeEvidence classesEvidence = ProbeEvidence.from(
+		final ProbeEvidence selectiveEvidence = ProbeEvidence.from(
 				new ExecutionData(classId, className,
 						new boolean[totalWithEntry]),
-				EntryProbePolicy.CLASSES, fpClasses);
-		final ProbeMappingResult.Resolved classesRes = assertInstanceOf(
+				EntryProbePolicy.SELECTIVE, fpSelective);
+		final ProbeMappingResult.Resolved selectiveRes = assertInstanceOf(
 				ProbeMappingResult.Resolved.class, cache.resolve(classBytes,
-						FilterPolicy.STANDARD, classesEvidence));
-		assertEquals(EntryProbePolicy.CLASSES,
-				classesRes.identity().entryProbePolicy());
+						FilterPolicy.STANDARD, selectiveEvidence));
+		assertEquals(EntryProbePolicy.SELECTIVE,
+				selectiveRes.identity().entryProbePolicy());
 		assertEquals(2L, cache.stats().builds());
 		assertEquals(0L, cache.stats().hits());
 	}
@@ -642,8 +641,12 @@ class ProbeMappingCacheTest {
 	abstract static class MixedAbstractAndExecutableFixture {
 		abstract void abstractMethod();
 
-		int concreteMethod() {
+		int constantReturn() {
 			return 42;
+		}
+
+		int eligibleMethod(final int x) {
+			return x + 1;
 		}
 	}
 
@@ -656,18 +659,18 @@ class ProbeMappingCacheTest {
 		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
 		final String className = reader.getClassName();
 		final ProbeCounter counter = ProbeCounter.count(reader,
-				org.jacoco.core.internal.flow.EntryProbePolicy.CLASSES);
+				org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE);
 		final int stdCount = counter.getStandardCount();
 		final int entryCount = counter.getEntryCount();
 		final int totalCount = counter.getCount();
 		assertTrue(stdCount > 0);
-		// Only <init> and concreteMethod are executable; abstractMethod gets no
-		// entry probe
+		// Only <init> and eligibleMethod receive entry probes; abstractMethod
+		// and proven-safe constantReturn are skipped under SELECTIVE
 		assertEquals(2, entryCount);
 		assertEquals(stdCount + entryCount, totalCount);
 
 		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
-				.compute(classBytes, EntryProbePolicy.CLASSES);
+				.compute(classBytes, EntryProbePolicy.SELECTIVE);
 		final ProbeMappingCache cache = new ProbeMappingCache();
 
 		// Zero hits with present tail: entryEvidenceAvailable=true, both sets
@@ -679,7 +682,7 @@ class ProbeMappingCacheTest {
 						ProbeEvidence.from(
 								new ExecutionData(classId, className,
 										zeroProbes),
-								EntryProbePolicy.CLASSES, fp)));
+								EntryProbePolicy.SELECTIVE, fp)));
 		assertTrue(zeroRes.entryEvidenceAvailable());
 		assertTrue(zeroRes.hitMethods().isEmpty());
 		assertTrue(zeroRes.enteredMethods().isEmpty());
@@ -697,7 +700,7 @@ class ProbeMappingCacheTest {
 							ProbeEvidence.from(
 									new ExecutionData(classId, className,
 											tailOnly),
-									EntryProbePolicy.CLASSES, fp)));
+									EntryProbePolicy.SELECTIVE, fp)));
 			assertTrue(res.entryEvidenceAvailable());
 			assertEquals(stockHitMethods(classBytes, tailOnly),
 					res.hitMethods());
@@ -707,7 +710,7 @@ class ProbeMappingCacheTest {
 		}
 		assertEquals(
 				Set.of(new MethodId("<init>", "()V"),
-						new MethodId("concreteMethod", "()I")),
+						new MethodId("eligibleMethod", "(I)I")),
 				observedEntered);
 		assertEquals(1L, cache.stats().builds());
 		assertEquals(entryCount, cache.stats().hits());
@@ -718,7 +721,7 @@ class ProbeMappingCacheTest {
 			throws IOException {
 		// Synthetic bytecode with an executable instruction and no standard
 		// probe points yields N_std = 0 and M_entry = 1 under
-		// EntryProbePolicy.CLASSES
+		// EntryProbePolicy.SELECTIVE
 		final String className = "org/jacoco/tia/test/ZeroStdWithTailFixture";
 		final ClassWriter cw = new ClassWriter(0);
 		cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, className,
@@ -735,13 +738,13 @@ class ProbeMappingCacheTest {
 
 		final ClassReader reader = InstrSupport.classReaderFor(classBytes);
 		final ProbeCounter counter = ProbeCounter.count(reader,
-				org.jacoco.core.internal.flow.EntryProbePolicy.CLASSES);
+				org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE);
 		assertEquals(0, counter.getStandardCount());
 		assertEquals(1, counter.getEntryCount());
 
 		final long classId = CRC64.classId(classBytes);
 		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
-				.compute(classBytes, EntryProbePolicy.CLASSES);
+				.compute(classBytes, EntryProbePolicy.SELECTIVE);
 		final ProbeMappingCache cache = new ProbeMappingCache();
 
 		final boolean[] tailHit = new boolean[] { true };
@@ -750,7 +753,7 @@ class ProbeMappingCacheTest {
 				cache.resolve(classBytes, FilterPolicy.STANDARD,
 						ProbeEvidence.from(
 								new ExecutionData(classId, className, tailHit),
-								EntryProbePolicy.CLASSES, fp)));
+								EntryProbePolicy.SELECTIVE, fp)));
 		assertTrue(res.entryEvidenceAvailable());
 		assertEquals(stockHitMethods(classBytes, tailHit), res.hitMethods());
 		assertTrue(res.hitMethods().isEmpty());
@@ -765,13 +768,13 @@ class ProbeMappingCacheTest {
 		final String className = reader.getClassName();
 		final long classId = CRC64.classId(classBytes);
 		final ProbeCounter counter = ProbeCounter.count(reader,
-				org.jacoco.core.internal.flow.EntryProbePolicy.CLASSES);
+				org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE);
 		final int stdCount = counter.getStandardCount();
 		final int totalCount = counter.getCount();
 		assertTrue(totalCount > stdCount);
 
 		final ProbeLayoutFingerprint fp = ProbeLayoutFingerprint
-				.compute(classBytes, EntryProbePolicy.CLASSES);
+				.compute(classBytes, EntryProbePolicy.SELECTIVE);
 		final ProbeMappingCache cache = new ProbeMappingCache();
 
 		// First tail probe belongs to the private empty constructor (filtered
@@ -784,7 +787,7 @@ class ProbeMappingCacheTest {
 						ProbeEvidence.from(
 								new ExecutionData(classId, className,
 										initTailHit),
-								EntryProbePolicy.CLASSES, fp)));
+								EntryProbePolicy.SELECTIVE, fp)));
 		assertTrue(res.entryEvidenceAvailable());
 		assertEquals(stockHitMethods(classBytes, initTailHit),
 				res.hitMethods());
