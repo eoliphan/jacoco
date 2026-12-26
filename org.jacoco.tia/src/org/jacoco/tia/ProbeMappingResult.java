@@ -15,6 +15,8 @@ package org.jacoco.tia;
 import java.util.Objects;
 import java.util.Set;
 
+import org.jacoco.core.analysis.ISourceNode;
+
 /**
  * Result of resolving TIA execution evidence through {@link ProbeMappingCache}.
  * Distinguishes valid zero-hit evidence ({@link Resolved}) from reconstruction
@@ -39,6 +41,9 @@ public sealed interface ProbeMappingResult
 	 * @param hitMethods
 	 *            immutable set of methods with at least one standard coverage
 	 *            hit
+	 * @param hitLines
+	 *            immutable set of source line numbers with at least one
+	 *            standard coverage hit after filtering
 	 * @param enteredMethods
 	 *            immutable set of methods whose tail method-entry probe was
 	 *            hit; always empty when {@code entryEvidenceAvailable} is
@@ -49,19 +54,25 @@ public sealed interface ProbeMappingResult
 	 *            never imply that methods were not entered
 	 */
 	record Resolved(ProbeMappingKey identity, Set<MethodId> hitMethods,
-			Set<MethodId> enteredMethods,
+			Set<Integer> hitLines, Set<MethodId> enteredMethods,
 			boolean entryEvidenceAvailable) implements ProbeMappingResult {
 
 		/**
-		 * Validates fields and copies method sets defensively.
+		 * Validates fields and copies method and line sets defensively.
 		 */
 		public Resolved {
 			Objects.requireNonNull(identity, "identity must not be null");
 			Objects.requireNonNull(hitMethods, "hitMethods must not be null");
+			Objects.requireNonNull(hitLines, "hitLines must not be null");
 			Objects.requireNonNull(enteredMethods,
 					"enteredMethods must not be null");
 			hitMethods = Set.copyOf(hitMethods);
+			hitLines = Set.copyOf(hitLines);
 			enteredMethods = Set.copyOf(enteredMethods);
+			if (hitLines.contains(Integer.valueOf(ISourceNode.UNKNOWN_LINE))) {
+				throw new IllegalArgumentException(
+						"hitLines must not contain UNKNOWN_LINE (-1)");
+			}
 			if (!entryEvidenceAvailable && !enteredMethods.isEmpty()) {
 				throw new IllegalArgumentException(
 						"enteredMethods must be empty when entryEvidenceAvailable is false");

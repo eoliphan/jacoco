@@ -12,6 +12,8 @@
  *******************************************************************************/
 package org.jacoco.tia;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,11 +28,21 @@ import org.jacoco.core.internal.data.CRC64;
  */
 public final class ProbeMappingCache {
 
+	@FunctionalInterface
+	interface StockStandardAnalyzer {
+		ClassProbeMap.StockStandardResult analyze(ProbeMappingKey key,
+				int standardProbeCount, boolean skippedByAnalyzer,
+				byte[] originalClassBytes, List<Integer> hitIds)
+				throws IOException;
+	}
+
 	private final CacheRuntimeInfo runtimeInfo;
 	private final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries;
+	private final StockStandardAnalyzer stockAnalyzer;
 	private final AtomicLong hits;
 	private final AtomicLong misses;
 	private final AtomicLong builds;
+	private final AtomicLong stockFallbacks;
 
 	/**
 	 * Creates a new cache stamped with {@link CacheRuntimeInfo#current()}.
@@ -47,16 +59,28 @@ public final class ProbeMappingCache {
 	 */
 	public ProbeMappingCache(final CacheRuntimeInfo runtimeInfo) {
 		this(Objects.requireNonNull(runtimeInfo,
-				"runtimeInfo must not be null"), new ConcurrentHashMap<>());
+				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
+				ClassProbeMap::analyzeStandardStock);
+	}
+
+	ProbeMappingCache(final CacheRuntimeInfo runtimeInfo,
+			final StockStandardAnalyzer stockAnalyzer) {
+		this(Objects.requireNonNull(runtimeInfo,
+				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
+				Objects.requireNonNull(stockAnalyzer,
+						"stockAnalyzer must not be null"));
 	}
 
 	private ProbeMappingCache(final CacheRuntimeInfo runtimeInfo,
-			final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries) {
+			final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries,
+			final StockStandardAnalyzer stockAnalyzer) {
 		this.runtimeInfo = runtimeInfo;
 		this.entries = entries;
+		this.stockAnalyzer = stockAnalyzer;
 		this.hits = new AtomicLong();
 		this.misses = new AtomicLong();
 		this.builds = new AtomicLong();
+		this.stockFallbacks = new AtomicLong();
 	}
 
 	/**
@@ -72,7 +96,8 @@ public final class ProbeMappingCache {
 			final CacheRuntimeInfo otherRuntimeInfo) {
 		Objects.requireNonNull(otherRuntimeInfo,
 				"otherRuntimeInfo must not be null");
-		return new ProbeMappingCache(otherRuntimeInfo, this.entries);
+		return new ProbeMappingCache(otherRuntimeInfo, this.entries,
+				this.stockAnalyzer);
 	}
 
 	/**
@@ -85,13 +110,14 @@ public final class ProbeMappingCache {
 	}
 
 	/**
-	 * Returns an immutable snapshot of hit, miss and build counts for this
-	 * cache instance.
+	 * Returns an immutable snapshot of hit, miss, build and stock fallback
+	 * counts for this cache instance.
 	 *
 	 * @return cache statistics snapshot
 	 */
 	public CacheStats stats() {
-		return new CacheStats(hits.get(), misses.get(), builds.get());
+		return new CacheStats(hits.get(), misses.get(), builds.get(),
+				stockFallbacks.get());
 	}
 
 	/**
@@ -105,7 +131,8 @@ public final class ProbeMappingCache {
 	 * @param evidence
 	 *            class-level TIA execution evidence carrying probe hits, entry
 	 *            probe policy and versioned probe layout fingerprint
-	 * @return resolved method evidence or an explicit unavailable result
+	 * @return resolved method and line evidence or an explicit unavailable
+	 *         result
 	 */
 	public ProbeMappingResult resolve(final byte[] originalClassBytes,
 			final FilterPolicy filterPolicy, final ProbeEvidence evidence) {
@@ -160,7 +187,8 @@ public final class ProbeMappingCache {
 		if (fastHit != null) {
 			if (fastHit.matchesClassBytesDigest(classBytesSha256)) {
 				hits.incrementAndGet();
-				return fastHit.resolve(originalClassBytes, probeHits);
+				return fastHit.resolve(originalClassBytes, classBytesSha256,
+						probeHits, stockAnalyzer, stockFallbacks);
 			}
 			// Do not hold the ConcurrentHashMap bucket lock while validating
 			// mismatched class bytes (e.g., Java 8/9 header alias or CRC64
@@ -181,7 +209,8 @@ public final class ProbeMappingCache {
 				return mismatch;
 			}
 			builds.incrementAndGet();
-			return built.resolve(originalClassBytes, probeHits);
+			return built.resolve(originalClassBytes, classBytesSha256,
+					probeHits, stockAnalyzer, stockFallbacks);
 		}
 
 		final AtomicReference<ClassProbeMap> resolvedMap = new AtomicReference<>();
@@ -220,7 +249,8 @@ public final class ProbeMappingCache {
 		if (unavailable != null) {
 			return unavailable;
 		}
-		return resolvedMap.get().resolve(originalClassBytes, probeHits);
+		return resolvedMap.get().resolve(originalClassBytes, classBytesSha256,
+				probeHits, stockAnalyzer, stockFallbacks);
 	}
 
 	private static ProbeMappingResult.Unavailable validateAgainstEvidence(
