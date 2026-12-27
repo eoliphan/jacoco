@@ -151,6 +151,7 @@ final class AttributionTraceReplayer {
 
 		final Map<Long, CapturedSnapshotMeta> pendingByTraceId = new LinkedHashMap<>();
 		final Map<Integer, Set<Integer>> promotedNonQuiescentDirectHitsByJvm = new LinkedHashMap<>();
+		final Set<Integer> widenedNonQuiescentDirectInvocations = new LinkedHashSet<>();
 		final Set<Integer> jvmsWithUncleanIntervalGap = new LinkedHashSet<>();
 		final List<String> executedActions = new ArrayList<>();
 
@@ -163,16 +164,16 @@ final class AttributionTraceReplayer {
 
 			switch (action) {
 			case RunContainerSetup(final int container, final int probe) -> {
-				final JvmHarness jvm = jvms
-						.get(Integer.valueOf(jvmOfContainer(container)));
+				final JvmHarness jvm = requireJvm(jvms,
+						jvmOfContainer(container, i), i);
 				jvm.probes[fixture.indexOf(probe)] = true;
 				assertEquals(decodeJvmLiveProbes(curr, jvm.id),
 						extractJvmLiveProbes(jvm, fixture),
 						"Step " + i + ": live probes after container setup");
 			}
 			case CollectContainerSetup(final int container, final long traceSnapId) -> {
-				final int j = jvmOfContainer(container);
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final int j = jvmOfContainer(container, i);
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				final ItfValue.RecordVal snapRec = findPendingSnapshot(curr,
 						traceSnapId, i);
 				final boolean quiescent = snapRec.field("wasQuiescent")
@@ -207,8 +208,8 @@ final class AttributionTraceReplayer {
 				// Attempt active on JVM; no probe hit yet.
 			}
 			case TestHitProbe(final int inv, final int att, final int probe) -> {
-				final JvmHarness jvm = jvms
-						.get(Integer.valueOf(jvmOfInvocation(inv)));
+				final JvmHarness jvm = requireJvm(jvms, jvmOfInvocation(inv, i),
+						i);
 				jvm.probes[fixture.indexOf(probe)] = true;
 				assertEquals(decodeJvmLiveProbes(curr, jvm.id),
 						extractJvmLiveProbes(jvm, fixture),
@@ -218,7 +219,7 @@ final class AttributionTraceReplayer {
 				// Weak-memory buffered write; not yet visible in live probes.
 			}
 			case FlushDelayedWrite(final int j, final int probe) -> {
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				jvm.probes[fixture.indexOf(probe)] = true;
 				assertEquals(decodeJvmLiveProbes(curr, jvm.id),
 						extractJvmLiveProbes(jvm, fixture),
@@ -228,15 +229,15 @@ final class AttributionTraceReplayer {
 				// Queued for pooled worker; not yet executed.
 			}
 			case WorkerExecuteTask(final int j, final int originInv, final int probe) -> {
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				jvm.probes[fixture.indexOf(probe)] = true;
 				assertEquals(decodeJvmLiveProbes(curr, jvm.id),
 						extractJvmLiveProbes(jvm, fixture),
 						"Step " + i + ": live probes after workerExecuteTask");
 			}
 			case EndAttemptAndCollect(final int inv, final int att, final TestAttemptOutcome attemptOutcome, final long traceSnapId) -> {
-				final int j = jvmOfInvocation(inv);
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final int j = jvmOfInvocation(inv, i);
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				final ItfValue.RecordVal snapRec = findPendingSnapshot(curr,
 						traceSnapId, i);
 				final boolean quiescent = snapRec.field("wasQuiescent")
@@ -270,7 +271,7 @@ final class AttributionTraceReplayer {
 								expectedHits, false));
 			}
 			case DrainPostRunSpillover(final int j, final long traceSnapId) -> {
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				final ItfValue.RecordVal snapRec = findPendingSnapshot(curr,
 						traceSnapId, i);
 				final boolean quiescent = snapRec.field("wasQuiescent")
@@ -374,6 +375,8 @@ final class AttributionTraceReplayer {
 								.computeIfAbsent(Integer.valueOf(meta.jvm()),
 										k -> new LinkedHashSet<>())
 								.addAll(expectedEvHits);
+						widenedNonQuiescentDirectInvocations
+								.add(Integer.valueOf(inv));
 						jvmsWithUncleanIntervalGap
 								.add(Integer.valueOf(meta.jvm()));
 					}
@@ -400,10 +403,11 @@ final class AttributionTraceReplayer {
 
 				assertReconciledMatchesTrace(reconciler.reconcile(), curr,
 						fixture, promotedNonQuiescentDirectHitsByJvm,
+						widenedNonQuiescentDirectInvocations,
 						jvmsWithUncleanIntervalGap, i);
 			}
 			case JvmExitClean(final int j) -> {
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				assertTrue(extractJvmLiveProbes(jvm, fixture).isEmpty(), "Step "
 						+ i + ": clean JVM exit requires zero live probes");
 				assertTrue(jvm.agent.getPendingSnapshots().isEmpty(), "Step "
@@ -412,7 +416,7 @@ final class AttributionTraceReplayer {
 				reconciler.recordJvmReport(JvmReport.exitedClean(jvmId(j)));
 			}
 			case JvmNeverReports(final int j, final boolean knownCrash, final boolean scopeKnown) -> {
-				final JvmHarness jvm = jvms.get(Integer.valueOf(j));
+				final JvmHarness jvm = requireJvm(jvms, j, i);
 				// Resolve any pending snapshots belonging to the lost JVM.
 				final List<Long> lostTraceIds = new ArrayList<>();
 				for (final Map.Entry<Long, CapturedSnapshotMeta> e : pendingByTraceId
@@ -454,12 +458,14 @@ final class AttributionTraceReplayer {
 						.reconcile();
 				assertReconciledMatchesTrace(afterMissing, curr, fixture,
 						promotedNonQuiescentDirectHitsByJvm,
+						widenedNonQuiescentDirectInvocations,
 						jvmsWithUncleanIntervalGap, i);
 			}
 			case ReconcileRun ignored -> {
 				final ReconciledRunEvidence finalRun = reconciler.reconcile();
 				assertReconciledMatchesTrace(finalRun, curr, fixture,
 						promotedNonQuiescentDirectHitsByJvm,
+						widenedNonQuiescentDirectInvocations,
 						jvmsWithUncleanIntervalGap, i);
 				assertFinalReconciledCompletenessMatches(finalRun, curr, i);
 			}
@@ -644,6 +650,7 @@ final class AttributionTraceReplayer {
 			final ReconciledRunEvidence reconciled, final ItfState state,
 			final ProbeFixture fixture,
 			final Map<Integer, Set<Integer>> promotedNonQuiescentDirectHitsByJvm,
+			final Set<Integer> widenedNonQuiescentDirectInvocations,
 			final Set<Integer> jvmsWithUncleanIntervalGap,
 			final int stepIndex) {
 		final Map<ItfValue, ItfValue> attemptMap = state.value("attemptRecords")
@@ -652,7 +659,7 @@ final class AttributionTraceReplayer {
 		final Set<ItfValue> traceGaps = state.value("completenessGaps").asSet();
 
 		for (final int inv : ALL_INVOCATIONS) {
-			final int jvm = jvmOfInvocation(inv);
+			final int jvm = jvmOfInvocation(inv, stepIndex);
 			final String invId = invocationId(inv);
 			final ReconciledInvocationEvidence actual = reconciled
 					.invocation(invId).orElseThrow();
@@ -835,13 +842,14 @@ final class AttributionTraceReplayer {
 					"step " + stepIndex + " completenessGap.completeness");
 			final ScopeTarget expectedActualScope = (gScope
 					.scope() == TiaUncertaintyScope.INVOCATION
-					&& jvmsWithUncleanIntervalGap.contains(Integer
-							.valueOf(jvmOfInvocation(parseInvocationNumber(
-									gScope.targetId()))))) ? ScopeTarget
-											.jvm(jvmId(jvmOfInvocation(
-													parseInvocationNumber(gScope
-															.targetId()))))
-											: gScope;
+					&& gComp == TiaEvidenceCompleteness.UNKNOWN
+					&& widenedNonQuiescentDirectInvocations.contains(Integer
+							.valueOf(parseInvocationNumber(gScope.targetId()))))
+									? ScopeTarget.jvm(jvmId(jvmOfInvocation(
+											parseInvocationNumber(
+													gScope.targetId()),
+											stepIndex)))
+									: gScope;
 			final boolean found = reconciled.completenessGaps().stream()
 					.anyMatch(gap -> gap.completeness() == gComp
 							&& gap.scope().equals(expectedActualScope));
@@ -896,12 +904,33 @@ final class AttributionTraceReplayer {
 	// Helpers
 	// =========================================================================
 
-	private static int jvmOfInvocation(final int inv) {
-		return inv == 3 ? 2 : 1;
+	private static int jvmOfInvocation(final int inv, final int stepIndex) {
+		return switch (inv) {
+		case 1, 2 -> 1;
+		case 3 -> 2;
+		default -> throw new UnmappedTraceActionException(
+				"Unmapped invocation id " + inv + " at step " + stepIndex);
+		};
 	}
 
-	private static int jvmOfContainer(final int container) {
-		return container == 2 ? 2 : 1;
+	private static int jvmOfContainer(final int container,
+			final int stepIndex) {
+		return switch (container) {
+		case 1 -> 1;
+		case 2 -> 2;
+		default -> throw new UnmappedTraceActionException(
+				"Unmapped container id " + container + " at step " + stepIndex);
+		};
+	}
+
+	private static JvmHarness requireJvm(final Map<Integer, JvmHarness> jvms,
+			final int jvmId, final int stepIndex) {
+		final JvmHarness jvm = jvms.get(Integer.valueOf(jvmId));
+		if (jvm == null) {
+			throw new UnmappedTraceActionException(
+					"Unmapped JVM id " + jvmId + " at step " + stepIndex);
+		}
+		return jvm;
 	}
 
 	private static Set<Integer> deliveredAttemptHits(
@@ -1224,13 +1253,23 @@ final class AttributionTraceReplayer {
 					snapRec.field("attribution"),
 					"step " + stepIndex + " pendingSnapshot.attribution");
 			if (attKey != 0) {
+				if (attr.isShared()) {
+					throw new UnmappedTraceActionException("Step " + stepIndex
+							+ ": attempt snapshot cannot carry SharedAttribution: "
+							+ attr);
+				}
 				requireChangedSubset(changed,
 						Set.of("attemptRecords", "jvms", "liveTrueOrigins",
 								"nextSnapshotId", "pendingSnapshots",
 								"createdSnapshotIds", "seenWholeRunFallback"),
 						stepIndex, "endAttemptAndCollect");
-				final ItfValue.RecordVal attRec = curr.value("attemptRecords")
-						.asMap().get(ItfValue.of(attKey)).asRecord();
+				final ItfValue attVal = curr.value("attemptRecords").asMap()
+						.get(ItfValue.of(attKey));
+				if (attVal == null) {
+					throw new UnmappedTraceActionException("Step " + stepIndex
+							+ ": unknown attemptKeyOpt " + attKey);
+				}
+				final ItfValue.RecordVal attRec = attVal.asRecord();
 				final TestAttemptOutcome outcome = decodeAttemptOutcome(
 						attRec.field("outcome"),
 						"step " + stepIndex + " attempt.outcome");
@@ -1397,9 +1436,14 @@ final class AttributionTraceReplayer {
 
 	private static int findActiveAttemptForInv(final ItfState state,
 			final int inv, final int stepIndex) {
-		final int j = jvmOfInvocation(inv);
-		final Set<Integer> active = decodeIntSet(state.value("jvms").asMap()
-				.get(ItfValue.of(j)).asRecord().field("activeAttempts"));
+		final int j = jvmOfInvocation(inv, stepIndex);
+		final ItfValue jvmVal = state.value("jvms").asMap().get(ItfValue.of(j));
+		if (jvmVal == null) {
+			throw new UnmappedTraceActionException(
+					"Step " + stepIndex + ": missing JVM " + j);
+		}
+		final Set<Integer> active = decodeIntSet(
+				jvmVal.asRecord().field("activeAttempts"));
 		for (final int key : active) {
 			if (key / 10 == inv) {
 				return key % 10;

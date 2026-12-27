@@ -479,8 +479,13 @@ final class CollectionTraceReplayer {
 				// array reference on flush.
 			}
 			case CollectDirtyAndReset(final long snapId) -> {
-				final ItfValue.RecordVal traceSnap = curr.value("snapshots")
-						.asMap().get(ItfValue.of(snapId)).asRecord();
+				final ItfValue snapVal = curr.value("snapshots").asMap()
+						.get(ItfValue.of(snapId));
+				if (snapVal == null) {
+					throw new UnmappedTraceActionException("Step " + i
+							+ ": missing snapshot " + snapId + " in snapshots");
+				}
+				final ItfValue.RecordVal traceSnap = snapVal.asRecord();
 				final boolean wasQuiescent = traceSnap.field("wasQuiescent")
 						.asBoolean();
 				final Set<ModelProbeHit> visibleAtStart = decodeProbeHitSet(
@@ -1058,6 +1063,11 @@ final class CollectionTraceReplayer {
 				.asMap();
 		final Map<ItfValue, ItfValue> currWriters = curr.value("writers")
 				.asMap();
+		if (!prevWriters.keySet().equals(currWriters.keySet())) {
+			throw new UnmappedTraceActionException("Step " + stepIndex
+					+ " changed writer key set from " + prevWriters.keySet()
+					+ " to " + currWriters.keySet());
+		}
 
 		final List<Integer> changedWriterIds = new ArrayList<>();
 		for (final Map.Entry<ItfValue, ItfValue> entry : currWriters
