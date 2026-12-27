@@ -23,8 +23,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -43,6 +45,8 @@ import org.jacoco.core.analysis.ISourceNode;
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
 import org.jacoco.core.instr.Instrumenter;
+import org.jacoco.core.internal.analysis.ClassCoverageImpl;
+import org.jacoco.core.internal.analysis.SourceNodeImpl;
 import org.jacoco.core.internal.analysis.filter.Filters;
 import org.jacoco.core.internal.data.CRC64;
 import org.jacoco.core.internal.instr.InstrSupport;
@@ -1454,6 +1458,8 @@ class ProbeMappingCacheTest {
 					"Chaining methods mask " + mask);
 			assertEquals(expected.lines(), resolved.hitLines(),
 					"Chaining lines mask " + mask);
+			assertEquals(expected.fragments(), resolved.hitFragments(),
+					"Chaining fragments mask " + mask);
 		}
 		assertEquals(1L, cache.stats().builds());
 		assertEquals(combinations - 1L, cache.stats().hits());
@@ -1573,6 +1579,8 @@ class ProbeMappingCacheTest {
 					"Same-class SMAP methods mask " + mask);
 			assertEquals(expected.lines(), resolved.hitLines(),
 					"Same-class SMAP lines mask " + mask);
+			assertEquals(expected.fragments(), resolved.hitFragments(),
+					"Same-class SMAP fragments mask " + mask);
 		}
 		assertEquals(1L, cache.stats().builds());
 		assertEquals(combinations, cache.stats().stockFallbacks());
@@ -1674,7 +1682,8 @@ class ProbeMappingCacheTest {
 				ProbeMappingResult.Resolved.class, validZeroResult).identity();
 		assertThrows(IllegalArgumentException.class,
 				() -> new ProbeMappingResult.Resolved(key, Set.of(),
-						Set.of(ISourceNode.UNKNOWN_LINE), Set.of(), false));
+						Set.of(ISourceNode.UNKNOWN_LINE), Map.of(), Set.of(),
+						false));
 	}
 
 	@Test
@@ -1764,6 +1773,8 @@ class ProbeMappingCacheTest {
 					className + " methods mask " + mask);
 			assertEquals(expected.lines(), resolved.hitLines(),
 					className + " lines mask " + mask);
+			assertEquals(expected.fragments(), resolved.hitFragments(),
+					className + " fragments mask " + mask);
 		}
 		assertEquals(1L, cache.stats().builds(), className);
 		assertEquals(0L, cache.stats().stockFallbacks(), className);
@@ -2315,7 +2326,8 @@ class ProbeMappingCacheTest {
 		return cw.toByteArray();
 	}
 
-	record StockCoverage(Set<MethodId> methods, Set<Integer> lines) {
+	record StockCoverage(Set<MethodId> methods, Set<Integer> lines,
+			Map<String, Set<Integer>> fragments) {
 	}
 
 	static StockCoverage stockCoverage(final byte[] classBytes,
@@ -2330,6 +2342,7 @@ class ProbeMappingCacheTest {
 		analyzer.analyzeClass(classBytes.clone(), reader.getClassName());
 		final Set<MethodId> methods = new HashSet<>();
 		final Set<Integer> lines = new HashSet<>();
+		final Map<String, Set<Integer>> fragments = new HashMap<>();
 		for (final IClassCoverage cc : builder.getClasses()) {
 			for (final IMethodCoverage mc : cc.getMethods()) {
 				if (mc.getMethodCounter().getCoveredCount() > 0) {
@@ -2346,8 +2359,26 @@ class ProbeMappingCacheTest {
 					}
 				}
 			}
+			for (final SourceNodeImpl fragment : ((ClassCoverageImpl) cc)
+					.getFragments()) {
+				final String declaringClass = fragment.getName();
+				final int fragFirst = fragment.getFirstLine();
+				final int fragLast = fragment.getLastLine();
+				if (declaringClass != null
+						&& fragFirst != ISourceNode.UNKNOWN_LINE) {
+					for (int line = fragFirst; line <= fragLast; line++) {
+						if (fragment.getLine(line).getInstructionCounter()
+								.getCoveredCount() > 0) {
+							fragments
+									.computeIfAbsent(declaringClass,
+											k -> new HashSet<>())
+									.add(Integer.valueOf(line));
+						}
+					}
+				}
+			}
 		}
-		return new StockCoverage(methods, lines);
+		return new StockCoverage(methods, lines, fragments);
 	}
 
 	static Set<MethodId> stockHitMethods(final byte[] classBytes,

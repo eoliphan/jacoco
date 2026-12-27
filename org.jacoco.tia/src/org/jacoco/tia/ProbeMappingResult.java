@@ -12,6 +12,8 @@
  *******************************************************************************/
 package org.jacoco.tia;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -44,6 +46,11 @@ public sealed interface ProbeMappingResult
 	 * @param hitLines
 	 *            immutable set of source line numbers with at least one
 	 *            standard coverage hit after filtering
+	 * @param hitFragments
+	 *            immutable map from declaring VM class name to immutable
+	 *            non-empty set of original source line numbers with at least
+	 *            one pre-filter Kotlin inline fragment hit, kept separate from
+	 *            filtered {@code hitLines}
 	 * @param enteredMethods
 	 *            immutable set of methods whose tail method-entry probe was
 	 *            hit; always empty when {@code entryEvidenceAvailable} is
@@ -54,20 +61,25 @@ public sealed interface ProbeMappingResult
 	 *            never imply that methods were not entered
 	 */
 	record Resolved(ProbeMappingKey identity, Set<MethodId> hitMethods,
-			Set<Integer> hitLines, Set<MethodId> enteredMethods,
+			Set<Integer> hitLines, Map<String, Set<Integer>> hitFragments,
+			Set<MethodId> enteredMethods,
 			boolean entryEvidenceAvailable) implements ProbeMappingResult {
 
 		/**
-		 * Validates fields and copies method and line sets defensively.
+		 * Validates fields and copies method, line and fragment collections
+		 * defensively.
 		 */
 		public Resolved {
 			Objects.requireNonNull(identity, "identity must not be null");
 			Objects.requireNonNull(hitMethods, "hitMethods must not be null");
 			Objects.requireNonNull(hitLines, "hitLines must not be null");
+			Objects.requireNonNull(hitFragments,
+					"hitFragments must not be null");
 			Objects.requireNonNull(enteredMethods,
 					"enteredMethods must not be null");
 			hitMethods = Set.copyOf(hitMethods);
 			hitLines = Set.copyOf(hitLines);
+			hitFragments = copyFragments(hitFragments);
 			enteredMethods = Set.copyOf(enteredMethods);
 			if (hitLines.contains(Integer.valueOf(ISourceNode.UNKNOWN_LINE))) {
 				throw new IllegalArgumentException(
@@ -77,6 +89,43 @@ public sealed interface ProbeMappingResult
 				throw new IllegalArgumentException(
 						"enteredMethods must be empty when entryEvidenceAvailable is false");
 			}
+		}
+
+		private static Map<String, Set<Integer>> copyFragments(
+				final Map<String, Set<Integer>> fragments) {
+			if (fragments.isEmpty()) {
+				return Map.of();
+			}
+			final Map<String, Set<Integer>> copy = new HashMap<>(
+					fragments.size());
+			for (final Map.Entry<String, Set<Integer>> entry : fragments
+					.entrySet()) {
+				final String declaringClass = Objects.requireNonNull(
+						entry.getKey(),
+						"hitFragments class name must not be null");
+				if (declaringClass.isEmpty()) {
+					throw new IllegalArgumentException(
+							"hitFragments class name must not be empty");
+				}
+				final Set<Integer> lines = Objects.requireNonNull(
+						entry.getValue(),
+						"hitFragments lines must not be null");
+				final Set<Integer> copiedLines = Set.copyOf(lines);
+				if (copiedLines.isEmpty()) {
+					throw new IllegalArgumentException(
+							"hitFragments lines must not be empty for "
+									+ declaringClass);
+				}
+				for (final Integer line : copiedLines) {
+					if (line.intValue() < 0) {
+						throw new IllegalArgumentException(
+								"hitFragments must not contain negative line "
+										+ line + " for " + declaringClass);
+					}
+				}
+				copy.put(declaringClass, copiedLines);
+			}
+			return Map.copyOf(copy);
 		}
 
 		@Override
