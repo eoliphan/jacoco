@@ -564,16 +564,21 @@ jobs:
             -Dmaven.javadoc.skip=true
           test -s org.jacoco.benchmarks/target/benchmarks.jar
           for class_file in \
+            org.jacoco.benchmarks/target/classes/org/jacoco/agent/rt/internal/BenchmarkAgentFactory.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheBenchmark.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheConstructionBenchmark.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheMemoryReport.class \
-            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheBenchmarkTest.class; do
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheBenchmarkTest.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiCollectionBenchmark.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiCollectionBenchmarkTest.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiZeroExecVerification.class; do
             test -s "$class_file"
             javap_out="$(javap -v "$class_file")"
             grep -Fq "major version: 65" <<< "$javap_out"
           done
           for report in \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.ProbeMappingCacheBenchmarkTest.xml \
+            org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.TiaSpiCollectionBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.core.analysis.RepeatedAnalysisBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.core.runtime.RuntimeCollectionBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.core.runtime.RuntimeProbeExecutionBenchmarkTest.xml \
