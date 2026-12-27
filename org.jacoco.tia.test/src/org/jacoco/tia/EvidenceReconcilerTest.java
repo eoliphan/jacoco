@@ -1604,6 +1604,51 @@ class EvidenceReconcilerTest {
 				versionMismatch.completeness());
 		assertEquals(UnavailableReason.LAYOUT_FINGERPRINT_MISMATCH,
 				versionMismatch.unresolvedClasses().get(0).reason());
+
+		// 6. Blank testRunId or observationId fails fast before touching the
+		// agent (never clears live probes on invalid input).
+		final boolean[] agentCalled = new boolean[] { false };
+		agent.nextOutcomeOverride = req -> {
+			agentCalled[0] = true;
+			return syntheticOutcome("jvm-1", TiaCollectionStatus.COMPLETE,
+					TiaDeliveryOutcome.DELIVERED,
+					TiaEvidenceCompleteness.COMPLETE, null, true, true, 0);
+		};
+		assertThrows(IllegalArgumentException.class,
+				() -> collector.collectSharedEvidence(agent, "  ", "obs-1",
+						ScopeTarget.container("c-1"), true));
+		assertThrows(IllegalArgumentException.class,
+				() -> collector.collectSpilloverEvidence(agent, RUN_ID, "  ",
+						ScopeTarget.jvm("jvm-1"), true));
+		assertFalse(agentCalled[0]);
+		agent.nextOutcomeOverride = null;
+
+		// 7. Cross-JVM mismatched explicit unresolved scope widens to TEST_RUN,
+		// and synthetic COMPLETE attempt from unclean interval promotes as
+		// UNKNOWN (never COMPLETE).
+		final AttemptEvidence syntheticUncleanComplete = new AttemptEvidence(
+				RUN_ID, "inv-1", "inv-1#1", 1, TestAttemptOutcome.SUCCESSFUL,
+				TiaEvidenceCompleteness.COMPLETE, null,
+				syntheticOutcome("jvm-1",
+						TiaCollectionStatus.COMPLETE_UNCLEAN_INTERVAL,
+						TiaDeliveryOutcome.DELIVERED,
+						TiaEvidenceCompleteness.COMPLETE, null, true, false, 1),
+				classEvidence(CLASS_A, METHOD_1, 10), List.of());
+		final ReconciledRunEvidence crossJvmRun = new EvidenceReconciler(RUN_ID)
+				.expect(new ExpectedExecution("inv-1", "c-1", "jvm-1"))
+				.expect(new ExpectedExecution("inv-2", "c-2", "jvm-2"))
+				.recordAttempt(syntheticUncleanComplete,
+						EvidenceAttribution
+								.unresolved(ScopeTarget.container("c-2")))
+				.recordAttempt(cleanAttempt("inv-2", "inv-2#1", 1, "jvm-2",
+						TestAttemptOutcome.SUCCESSFUL, Map.of()))
+				.recordJvmReport(JvmReport.exitedClean("jvm-1"))
+				.recordJvmReport(JvmReport.exitedClean("jvm-2")).reconcile();
+		assertEquals(ScopeTarget.testRun(), crossJvmRun.runUncertaintyScope());
+		assertEquals(TiaEvidenceCompleteness.UNKNOWN,
+				crossJvmRun.unresolvedEvidence().get(0).completeness());
+		assertEquals(Set.of(METHOD_1), crossJvmRun.invocation("inv-2")
+				.orElseThrow().unresolvedHitMethods(CLASS_A.className()));
 	}
 
 	// =========================================================================

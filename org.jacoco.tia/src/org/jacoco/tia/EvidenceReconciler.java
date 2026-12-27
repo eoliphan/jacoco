@@ -584,16 +584,20 @@ public final class EvidenceReconciler {
 			}
 			if (expected != null
 					&& !covers(unresolvedScope, expected, effectiveJvmId)) {
-				unresolvedScope = effectiveJvmId != null
-						? ScopeTarget.jvm(effectiveJvmId)
-						: ScopeTarget.testRun();
+				unresolvedScope = (effectiveJvmId != null
+						&& !coversOtherJvm(unresolvedScope, effectiveJvmId,
+								ctx)) ? ScopeTarget.jvm(effectiveJvmId)
+										: ScopeTarget.testRun();
 			}
 			justifiedAttrScope = justifyUnresolvedScope(unresolvedScope,
 					effectiveJvmId, ctx);
 
 			if (delivered && (attempt.hasHits() || explicitUnresolved)) {
-				final TiaEvidenceCompleteness scopedCompleteness = attempt
-						.completeness();
+				final TiaEvidenceCompleteness scopedCompleteness = (attempt
+						.completeness() == TiaEvidenceCompleteness.COMPLETE
+						&& (!metadata.isQuiescent() || uncleanInterval))
+								? TiaEvidenceCompleteness.UNKNOWN
+								: attempt.completeness();
 				final ScopeTarget scopedAffected = scopedCompleteness == TiaEvidenceCompleteness.COMPLETE
 						? null
 						: ScopeTarget.widest(justifiedAttrScope,
@@ -886,6 +890,18 @@ public final class EvidenceReconciler {
 			final ExpectedExecution expected, final String effectiveJvm) {
 		return scope.covers(expected.invocationId(), expected.containerId(),
 				effectiveJvm);
+	}
+
+	private static boolean coversOtherJvm(final ScopeTarget scope,
+			final String jvmId, final ReconciliationContext ctx) {
+		for (final ExpectedExecution other : ctx.expectedById().values()) {
+			final String otherJvm = ctx.effectiveJvmByInvocation()
+					.get(other.invocationId());
+			if (covers(scope, other, otherJvm) && !jvmId.equals(otherJvm)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static void mergeClassEvidence(

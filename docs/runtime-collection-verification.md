@@ -107,7 +107,7 @@ Run locally:
 | `org.jacoco.tia.CompletenessGap` | New TIA reconciliation logic | 1 | 1 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.CompletenessGapReason` | New TIA reconciliation enum | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.tia.EvidenceAttribution` | New TIA reconciliation logic | 18 | 18 | 100.0% | 0 | 0 |
-| `org.jacoco.tia.EvidenceReconciler` | New TIA reconciliation logic | 182 | 172 | 94.5% | 9 | 1 |
+| `org.jacoco.tia.EvidenceReconciler` | New TIA reconciliation logic | 190 | 179 | 94.2% | 10 | 1 |
 | `org.jacoco.tia.ExpectedExecution` | New TIA reconciliation logic | 5 | 5 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.JvmLifecycleStatus` | New TIA reconciliation enum | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.tia.JvmReport` | New TIA reconciliation logic | 14 | 14 | 100.0% | 0 | 0 |
@@ -116,10 +116,10 @@ Run locally:
 | `org.jacoco.tia.ReconciledRunEvidence` | New TIA reconciliation logic | 14 | 14 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.ScopeTarget` | New TIA reconciliation logic | 22 | 22 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.ScopedEvidence` | New TIA reconciliation logic | 30 | 30 | 100.0% | 0 | 0 |
-| `org.jacoco.tia.TiaEvidenceCollector` | Touched TIA collector logic | 55 | 54 | 98.2% | 1 | 0 |
-| **Total (all touched runtime/data + TIA)** | | **532** | **517** | **97.2%** | **14** | **1** |
-| **Subtotal (new TIA production logic)** | | **488** | **473** | **96.9%** | **14** | **1** |
-| **Subtotal (#42 reconciliation + collector)** | | **378** | **367** | **97.1%** | **10** | **1** |
+| `org.jacoco.tia.TiaEvidenceCollector` | Touched TIA collector logic | 56 | 56 | 100.0% | 0 | 0 |
+| **Total (all touched runtime/data + TIA)** | | **541** | **526** | **97.2%** | **14** | **1** |
+| **Subtotal (new TIA production logic)** | | **497** | **482** | **97.0%** | **14** | **1** |
+| **Subtotal (#42 reconciliation + collector)** | | **387** | **376** | **97.2%** | **10** | **1** |
 
 ### Justified Exclusions
 
@@ -134,5 +134,4 @@ Run locally:
    - `ProbeScannerJava21#hasHits` line 29 (`ConditionalsBoundaryMutator` `len < 16` -> `len <= 16` and `NegateConditionalsMutator` `len < 16` -> `len >= 16`): Performance dispatch threshold between `hasHitsLoop` and `Arrays.mismatch`; both paths compute the same boolean result for every array length.
    - `ProbeScannerJava21#hasHits` line 32 (`ConditionalsBoundaryMutator` `len <= 4096` -> `len < 4096`): Single-chunk fast path versus chunked loop; for `len == 4096` the chunked loop executes one identical `Arrays.mismatch` call over `[0, 4096)`.
    - `UncertaintyScope#widenToAtLeast` line 42 (`ConditionalsBoundaryMutator` `ordinal() < minimum.ordinal()` -> `ordinal() <= minimum.ordinal()`): For enum constants, equal ordinals imply `this == minimum`, so both branches return the same enum value.
-   - `TiaEvidenceCollector#executeCollection` line 300 (`outcome.getMetadata() != null`): `TiaCollectionOutcome`'s constructor rejects `null` metadata, so the fallback to `startMetadata[0]` is a defensive guard.
-   - `EvidenceReconciler` remaining 10 defensive/redundant-guard survivors (`observedJvmIds` null-add guards, fallback widening branches where subsequent `justifyUnresolvedScope` or `ScopeTarget.widest` produces the same conservative scope, and overlapping non-quiescent/unclean flags).
+   - `EvidenceReconciler` remaining 11 defensive/redundant-guard survivors (10 survived, 1 no-coverage: `observedJvmIds` null-add guards, fallback widening branches where subsequent `justifyUnresolvedScope` or `ScopeTarget.widest` produces the same conservative scope, and overlapping non-quiescent/unclean flags).

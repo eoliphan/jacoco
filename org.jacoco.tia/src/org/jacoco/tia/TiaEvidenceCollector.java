@@ -237,7 +237,14 @@ public final class TiaEvidenceCollector {
 			final EvidenceAttribution attribution, final boolean quiescent) {
 		Objects.requireNonNull(agent, "agent must not be null");
 		Objects.requireNonNull(testRunId, "testRunId must not be null");
+		if (testRunId.isBlank()) {
+			throw new IllegalArgumentException("testRunId must not be blank");
+		}
 		Objects.requireNonNull(observationId, "observationId must not be null");
+		if (observationId.isBlank()) {
+			throw new IllegalArgumentException(
+					"observationId must not be blank");
+		}
 
 		final TiaUncertaintyScope baseScope = attribution.scope().scope();
 		final TiaUncertaintyScope requestScope = quiescent ? baseScope
@@ -267,14 +274,12 @@ public final class TiaEvidenceCollector {
 			final TiaUncertaintyScope fallbackScope,
 			final TiaUncertaintyScope unresolvedClassMinScope) {
 		final List<DeliveredClassHits> delivered = new ArrayList<>();
-		final TiaEvidenceMetadata[] startMetadata = new TiaEvidenceMetadata[1];
 
 		final TiaCollectionOutcome outcome = Objects.requireNonNull(
 				agent.collectHitsAndReset(request, new ITiaEvidenceListener() {
 					@Override
 					public void onCollectionStart(
 							final TiaEvidenceMetadata metadata) {
-						startMetadata[0] = metadata;
 					}
 
 					@Override
@@ -296,9 +301,7 @@ public final class TiaEvidenceCollector {
 					}
 				}), "agent.collectHitsAndReset returned null");
 
-		final TiaEvidenceMetadata effectiveMetadata = outcome
-				.getMetadata() != null ? outcome.getMetadata()
-						: startMetadata[0];
+		final TiaEvidenceMetadata effectiveMetadata = outcome.getMetadata();
 		final Map<ClassIdentity, ClassEvidence> resolvedByClass = new LinkedHashMap<>();
 		final List<UnresolvedClassEvidence> unresolvedClasses = new ArrayList<>();
 
