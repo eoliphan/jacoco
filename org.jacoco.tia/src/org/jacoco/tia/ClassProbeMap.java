@@ -87,6 +87,10 @@ final class ClassProbeMap {
 		return standardMapping;
 	}
 
+	int[] tailProbeToMethod() {
+		return tailProbeToMethod;
+	}
+
 	boolean matchesClassBytesDigest(final byte[] candidateSha256) {
 		return standardMapping.matchesClassBytesDigest(candidateSha256);
 	}

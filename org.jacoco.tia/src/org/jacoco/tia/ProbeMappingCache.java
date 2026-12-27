@@ -13,9 +13,11 @@
 package org.jacoco.tia;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,22 +55,27 @@ public final class ProbeMappingCache {
 	private final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries;
 	private final ConcurrentHashMap<StandardPrefixKey, StandardProbeMapping> standardPrefixes;
 	private final Set<StandardPrefixScope> knownPrefixScopes;
+	private final ProbeMappingDiskStore diskStore;
 	private final StockStandardAnalyzer stockAnalyzer;
 	private final AtomicLong hits;
 	private final AtomicLong misses;
 	private final AtomicLong builds;
 	private final AtomicLong stockFallbacks;
 	private final AtomicLong standardPrefixReuses;
+	private final AtomicLong diskHits;
+	private final AtomicLong diskWrites;
+	private final AtomicLong diskInvalidations;
 
 	/**
-	 * Creates a new cache stamped with {@link CacheRuntimeInfo#current()}.
+	 * Creates a new in-memory cache stamped with
+	 * {@link CacheRuntimeInfo#current()}.
 	 */
 	public ProbeMappingCache() {
 		this(CacheRuntimeInfo.current());
 	}
 
 	/**
-	 * Creates a new cache stamped with the given runtime metadata.
+	 * Creates a new in-memory cache stamped with the given runtime metadata.
 	 *
 	 * @param runtimeInfo
 	 *            cache format, JaCoCo and ASM runtime identity
@@ -76,7 +83,37 @@ public final class ProbeMappingCache {
 	public ProbeMappingCache(final CacheRuntimeInfo runtimeInfo) {
 		this(Objects.requireNonNull(runtimeInfo,
 				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
+				new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(), null,
+				ClassProbeMap::analyzeStandardStock);
+	}
+
+	/**
+	 * Creates a new disk-backed cache stamped with
+	 * {@link CacheRuntimeInfo#current()}.
+	 *
+	 * @param cacheDirectory
+	 *            local directory used to persist and reload verified probe
+	 *            mappings across builds
+	 */
+	public ProbeMappingCache(final Path cacheDirectory) {
+		this(CacheRuntimeInfo.current(), cacheDirectory);
+	}
+
+	/**
+	 * Creates a new disk-backed cache stamped with the given runtime metadata.
+	 *
+	 * @param runtimeInfo
+	 *            cache format, JaCoCo and ASM runtime identity
+	 * @param cacheDirectory
+	 *            local directory used to persist and reload verified probe
+	 *            mappings across builds
+	 */
+	public ProbeMappingCache(final CacheRuntimeInfo runtimeInfo,
+			final Path cacheDirectory) {
+		this(Objects.requireNonNull(runtimeInfo,
+				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
 				new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(),
+				new ProbeMappingDiskStore(cacheDirectory),
 				ClassProbeMap::analyzeStandardStock);
 	}
 
@@ -84,7 +121,18 @@ public final class ProbeMappingCache {
 			final StockStandardAnalyzer stockAnalyzer) {
 		this(Objects.requireNonNull(runtimeInfo,
 				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
+				new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(), null,
+				Objects.requireNonNull(stockAnalyzer,
+						"stockAnalyzer must not be null"));
+	}
+
+	ProbeMappingCache(final CacheRuntimeInfo runtimeInfo,
+			final Path cacheDirectory,
+			final StockStandardAnalyzer stockAnalyzer) {
+		this(Objects.requireNonNull(runtimeInfo,
+				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
 				new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(),
+				new ProbeMappingDiskStore(cacheDirectory),
 				Objects.requireNonNull(stockAnalyzer,
 						"stockAnalyzer must not be null"));
 	}
@@ -93,23 +141,28 @@ public final class ProbeMappingCache {
 			final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries,
 			final ConcurrentHashMap<StandardPrefixKey, StandardProbeMapping> standardPrefixes,
 			final Set<StandardPrefixScope> knownPrefixScopes,
+			final ProbeMappingDiskStore diskStore,
 			final StockStandardAnalyzer stockAnalyzer) {
 		this.runtimeInfo = runtimeInfo;
 		this.entries = entries;
 		this.standardPrefixes = standardPrefixes;
 		this.knownPrefixScopes = knownPrefixScopes;
+		this.diskStore = diskStore;
 		this.stockAnalyzer = stockAnalyzer;
 		this.hits = new AtomicLong();
 		this.misses = new AtomicLong();
 		this.builds = new AtomicLong();
 		this.stockFallbacks = new AtomicLong();
 		this.standardPrefixReuses = new AtomicLong();
+		this.diskHits = new AtomicLong();
+		this.diskWrites = new AtomicLong();
+		this.diskInvalidations = new AtomicLong();
 	}
 
 	/**
-	 * Returns a cache view backed by the same entry store under a different
-	 * {@link CacheRuntimeInfo}. Useful for verifying that runtime or format
-	 * version changes prevent entry reuse.
+	 * Returns a cache view backed by the same entry store (and disk store, if
+	 * configured) under a different {@link CacheRuntimeInfo}. Useful for
+	 * verifying that runtime or format version changes prevent entry reuse.
 	 *
 	 * @param otherRuntimeInfo
 	 *            runtime identity for the returned view
@@ -120,7 +173,7 @@ public final class ProbeMappingCache {
 		Objects.requireNonNull(otherRuntimeInfo,
 				"otherRuntimeInfo must not be null");
 		return new ProbeMappingCache(otherRuntimeInfo, this.entries,
-				this.standardPrefixes, this.knownPrefixScopes,
+				this.standardPrefixes, this.knownPrefixScopes, this.diskStore,
 				this.stockAnalyzer);
 	}
 
@@ -134,14 +187,31 @@ public final class ProbeMappingCache {
 	}
 
 	/**
-	 * Returns an immutable snapshot of hit, miss, build, stock fallback and
-	 * verified standard-prefix reuse counts for this cache instance.
+	 * Returns the normalized disk cache directory backing this cache, if
+	 * configured.
+	 *
+	 * @return optional disk cache directory
+	 */
+	public Optional<Path> cacheDirectory() {
+		return diskStore == null ? Optional.empty()
+				: Optional.of(diskStore.cacheDirectory());
+	}
+
+	Path diskEntryPathFor(final ProbeMappingKey key) {
+		return diskStore == null ? null : diskStore.entryPathFor(key);
+	}
+
+	/**
+	 * Returns an immutable snapshot of hit, miss, build, stock fallback,
+	 * verified standard-prefix reuse and disk persistence counts for this cache
+	 * instance.
 	 *
 	 * @return cache statistics snapshot
 	 */
 	public CacheStats stats() {
 		return new CacheStats(hits.get(), misses.get(), builds.get(),
-				stockFallbacks.get(), standardPrefixReuses.get());
+				stockFallbacks.get(), standardPrefixReuses.get(),
+				diskHits.get(), diskWrites.get(), diskInvalidations.get());
 	}
 
 	/**
@@ -234,17 +304,41 @@ public final class ProbeMappingCache {
 				resolvedMap.set(existing);
 				return existing;
 			}
+			if (existing == null && diskStore != null) {
+				final ProbeMappingDiskStore.LoadResult loaded = diskStore
+						.load(requestedKey, classBytesSha256);
+				if (loaded.status() == ProbeMappingDiskStore.LoadStatus.HIT) {
+					final ClassProbeMap diskMap = loaded.map();
+					publishStandardPrefix(diskMap);
+					hits.incrementAndGet();
+					diskHits.incrementAndGet();
+					resolvedMap.set(diskMap);
+					return diskMap;
+				}
+				if (loaded
+						.status() == ProbeMappingDiskStore.LoadStatus.INVALID) {
+					diskInvalidations.incrementAndGet();
+				}
+			}
 			misses.incrementAndGet();
 			final BuildOrFailure built = buildValidatedMap(originalClassBytes,
 					classBytesSha256, actualClassId, filterPolicy, evidence,
-					true);
+					existing == null);
 			if (built.failure() != null) {
 				failure.set(built.failure());
 				return existing;
 			}
 			builds.incrementAndGet();
-			resolvedMap.set(built.map());
-			return built.map();
+			final ClassProbeMap builtMap = built.map();
+			if (existing == null) {
+				if (diskStore != null && diskStore.write(builtMap)) {
+					diskWrites.incrementAndGet();
+				}
+				resolvedMap.set(builtMap);
+				return builtMap;
+			}
+			resolvedMap.set(builtMap);
+			return existing;
 		});
 
 		final ProbeMappingResult.Unavailable unavailable = failure.get();
@@ -315,18 +409,21 @@ public final class ProbeMappingCache {
 			return BuildOrFailure.failure(mismatch);
 		}
 		if (publishStandardPrefix) {
-			final StandardProbeMapping standardMapping = built
-					.standardMapping();
-			final StandardPrefixKey prefixKey = new StandardPrefixKey(
-					runtimeInfo, filterPolicy, actualClassId,
-					built.key().className(),
-					standardMapping.standardProbeCount(),
-					HEX.formatHex(standardMapping.standardPrefixSha256()));
-			standardPrefixes.putIfAbsent(prefixKey, standardMapping);
-			knownPrefixScopes.add(new StandardPrefixScope(runtimeInfo,
-					filterPolicy, actualClassId, built.key().className()));
+			publishStandardPrefix(built);
 		}
 		return BuildOrFailure.success(built);
+	}
+
+	private void publishStandardPrefix(final ClassProbeMap map) {
+		final StandardProbeMapping standardMapping = map.standardMapping();
+		final ProbeMappingKey key = map.key();
+		final StandardPrefixKey prefixKey = new StandardPrefixKey(runtimeInfo,
+				key.filterPolicy(), key.classId(), key.className(),
+				standardMapping.standardProbeCount(),
+				HEX.formatHex(standardMapping.standardPrefixSha256()));
+		standardPrefixes.putIfAbsent(prefixKey, standardMapping);
+		knownPrefixScopes.add(new StandardPrefixScope(runtimeInfo,
+				key.filterPolicy(), key.classId(), key.className()));
 	}
 
 	private record BuildOrFailure(ClassProbeMap map,
