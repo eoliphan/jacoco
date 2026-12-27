@@ -571,7 +571,16 @@ jobs:
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheBenchmarkTest.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiCollectionBenchmark.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiCollectionBenchmarkTest.class \
-            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiZeroExecVerification.class; do
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/TiaSpiZeroExecVerification.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/ForkedBenchmarkSuites.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/ForkedJvmThroughputBenchmarkTest.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/ForkedJvmThroughputRunner.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/ForkedJvmWorker.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/StockJacocoTestExecutionListener.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/SyntheticServiceJarBuilder.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/app/DomainWorkloadApp.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/app/SharedContextBootstrap.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/forked/app/WorkloadModule.class; do
             test -s "$class_file"
             javap_out="$(javap -v "$class_file")"
             grep -Fq "major version: 65" <<< "$javap_out"
@@ -579,6 +588,7 @@ jobs:
           for report in \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.ProbeMappingCacheBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.TiaSpiCollectionBenchmarkTest.xml \
+            org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.forked.ForkedJvmThroughputBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.core.analysis.RepeatedAnalysisBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.core.runtime.RuntimeCollectionBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.core.runtime.RuntimeProbeExecutionBenchmarkTest.xml \
