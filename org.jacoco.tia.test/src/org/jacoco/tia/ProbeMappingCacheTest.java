@@ -414,10 +414,11 @@ class ProbeMappingCacheTest {
 		// Filter policy change never reuses STANDARD entry
 		final ProbeMappingResult tiaSafeRes = cache.resolve(classBytes,
 				FilterPolicy.TIA_SAFE, noneEvidence);
-		final ProbeMappingResult.Unavailable tiaSafeUnavail = assertInstanceOf(
-				ProbeMappingResult.Unavailable.class, tiaSafeRes);
-		assertEquals(UnavailableReason.UNSUPPORTED_FILTER_POLICY,
-				tiaSafeUnavail.reason());
+		final ProbeMappingResult.Resolved tiaSafeResolved = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, tiaSafeRes);
+		assertEquals(FilterPolicy.TIA_SAFE,
+				tiaSafeResolved.identity().filterPolicy());
+		assertEquals(2L, cache.stats().builds());
 		assertEquals(0L, cache.stats().hits());
 
 		// Entry probe policy change never reuses NONE entry
@@ -430,7 +431,7 @@ class ProbeMappingCacheTest {
 						FilterPolicy.STANDARD, selectiveEvidence));
 		assertEquals(EntryProbePolicy.SELECTIVE,
 				selectiveRes.identity().entryProbePolicy());
-		assertEquals(2L, cache.stats().builds());
+		assertEquals(3L, cache.stats().builds());
 		assertEquals(0L, cache.stats().hits());
 	}
 
@@ -1637,13 +1638,14 @@ class ProbeMappingCacheTest {
 		assertUnavailableDistinctFromZeroHits(mismatchFail,
 				UnavailableReason.STOCK_FALLBACK_UNAVAILABLE, validZeroResult);
 
-		// 4. Chaining class under non-STANDARD policy -> explicit Unavailable,
-		// stock fallback never invoked
+		// 4. Chaining class under TIA_SAFE -> explicit Unavailable because
+		// stock fallback uses STANDARD filters and cannot run safely for
+		// TIA_SAFE
 		final ProbeMappingCache policyCache = new ProbeMappingCache();
 		final ProbeMappingResult tiaSafeRes = policyCache.resolve(chainingBytes,
 				FilterPolicy.TIA_SAFE, zeroEvidence);
 		assertUnavailableDistinctFromZeroHits(tiaSafeRes,
-				UnavailableReason.UNSUPPORTED_FILTER_POLICY, validZeroResult);
+				UnavailableReason.STOCK_FALLBACK_UNAVAILABLE, validZeroResult);
 		assertEquals(0L, policyCache.stats().stockFallbacks());
 
 		// 5. Class with malformed Kotlin SMAP fails safely as Unavailable

@@ -70,48 +70,70 @@ class ProbeMappingCacheProperties {
 
 	private record FixtureData(byte[] classBytes, long classId,
 			String className, int stdProbeCount, int totalSelectiveProbeCount,
-			ProbeLayoutFingerprint fpNone, ProbeLayoutFingerprint fpSelective) {
+			ProbeLayoutFingerprint fpNone, ProbeLayoutFingerprint fpSelective,
+			boolean staticSupported, boolean hasGeneratedCode) {
 	}
 
 	private static final List<FixtureData> CORPUS = List.of(
-			loadFixture(ProbeMappingCacheTest.EmptyStandardRangeFixture.class),
+			loadFixture(ProbeMappingCacheTest.EmptyStandardRangeFixture.class,
+					true, false),
 			loadFixture(
-					ProbeMappingCacheTest.PopulatedStandardRangeFixture.class),
-			loadFixture(ProbeMappingCacheTest.FilteredMethodsFixture.class),
-			loadFixture(ProbeMappingCacheTest.TryFinallyLineFixture.class),
+					ProbeMappingCacheTest.PopulatedStandardRangeFixture.class,
+					true, false),
+			loadFixture(ProbeMappingCacheTest.FilteredMethodsFixture.class,
+					true, false),
+			loadFixture(ProbeMappingCacheTest.TryFinallyLineFixture.class, true,
+					false),
+			loadFixture(ProbeMappingCacheTest.ExhaustiveEnumSwitchFixture.class,
+					true, false),
 			loadFixture(
-					ProbeMappingCacheTest.ExhaustiveEnumSwitchFixture.class),
+					ProbeMappingCacheTest.MixedAbstractAndExecutableFixture.class,
+					true, false),
+			loadFixture(SampleRecord.class, true, true),
+			loadFixture(ProbeMappingCacheTest.SampleEnum.class, true, true),
 			loadFixture(
-					ProbeMappingCacheTest.MixedAbstractAndExecutableFixture.class),
-			loadFixture(SampleRecord.class),
-			loadFixture(ProbeMappingCacheTest.SampleEnum.class),
-			loadFixture(ComplexJavaFiltersFixture.class),
-			loadFixture(Analyzer.class), loadFixture(ClassAnalyzer.class),
-			loadFixture(CRC64.class),
-			loadBytes(ProbeMappingCacheTest.generateEcjStringSwitchClass(
-					"org/jacoco/tia/test/PropEcjStringSwitch")),
-			loadBytes(ProbeMappingCacheTest.generateKotlinSafeCallChainClass(
-					"org/jacoco/tia/test/PropKotlinSafeCall")),
+					TiaSafeFilterPolicyTest.ClassLevelRuntimeGeneratedFixture.class,
+					true, true),
+			loadFixture(
+					TiaSafeFilterPolicyTest.MethodLevelGeneratedFixture.class,
+					true, true),
+			loadFixture(ComplexJavaFiltersFixture.class, true, false),
+			loadFixture(Analyzer.class, true, false),
+			loadFixture(ClassAnalyzer.class, true, false),
+			loadFixture(CRC64.class, true, false),
+			loadBytes(
+					ProbeMappingCacheTest.generateEcjStringSwitchClass(
+							"org/jacoco/tia/test/PropEcjStringSwitch"),
+					true, false),
+			loadBytes(
+					ProbeMappingCacheTest.generateKotlinSafeCallChainClass(
+							"org/jacoco/tia/test/PropKotlinSafeCall"),
+					true, false),
 			loadBytes(
 					ProbeMappingCacheTest.generateKotlinCrossClassInlineCaller(
 							"org/jacoco/tia/test/PropKotlinInlineCaller",
-							"PropCaller.kt", 80, 25)),
+							"PropCaller.kt", 80, 25),
+					true, false),
 			loadBytes(
 					ProbeMappingCacheTest.generateChainingKotlinWhenStringClass(
-							"org/jacoco/tia/test/PropChainingWhenString")));
+							"org/jacoco/tia/test/PropChainingWhenString"),
+					false, false));
 
-	private static final ProbeMappingCache SHARED_STANDARD_CACHE = new ProbeMappingCache();
+	private static final ProbeMappingCache SHARED_CACHE = new ProbeMappingCache();
 
-	private static FixtureData loadFixture(final Class<?> type) {
+	private static FixtureData loadFixture(final Class<?> type,
+			final boolean staticSupported, final boolean hasGeneratedCode) {
 		try {
-			return loadBytes(ProbeMappingCacheTest.classBytesOf(type));
+			return loadBytes(ProbeMappingCacheTest.classBytesOf(type),
+					staticSupported, hasGeneratedCode);
 		} catch (final IOException e) {
 			throw new AssertionError("Failed to load fixture " + type.getName(),
 					e);
 		}
 	}
 
-	private static FixtureData loadBytes(final byte[] bytes) {
+	private static FixtureData loadBytes(final byte[] bytes,
+			final boolean staticSupported, final boolean hasGeneratedCode) {
 		final long classId = CRC64.classId(bytes);
 		final ClassReader reader = InstrSupport.classReaderFor(bytes);
 		final String className = reader.getClassName();
@@ -127,7 +149,8 @@ class ProbeMappingCacheProperties {
 		final ProbeLayoutFingerprint fpSelective = ProbeLayoutFingerprint
 				.compute(bytes, EntryProbePolicy.SELECTIVE);
 		return new FixtureData(bytes, classId, className, stdCount,
-				selectiveCount, fpNone, fpSelective);
+				selectiveCount, fpNone, fpSelective, staticSupported,
+				hasGeneratedCode);
 	}
 
 	@Provide
@@ -152,7 +175,7 @@ class ProbeMappingCacheProperties {
 				new ExecutionData(fixture.classId, fixture.className, probes),
 				EntryProbePolicy.NONE, fixture.fpNone);
 
-		final ProbeMappingResult result = SHARED_STANDARD_CACHE
+		final ProbeMappingResult result = SHARED_CACHE
 				.resolve(fixture.classBytes, FilterPolicy.STANDARD, evidence);
 		final ProbeMappingResult.Resolved resolved = assertInstanceOf(
 				ProbeMappingResult.Resolved.class, result);
@@ -188,7 +211,7 @@ class ProbeMappingCacheProperties {
 		final ProbeEvidence evidence = ProbeEvidence.from(
 				new ExecutionData(fixture.classId, fixture.className, probes),
 				EntryProbePolicy.SELECTIVE, fixture.fpSelective);
-		final ProbeMappingResult result = SHARED_STANDARD_CACHE
+		final ProbeMappingResult result = SHARED_CACHE
 				.resolve(fixture.classBytes, FilterPolicy.STANDARD, evidence);
 		final ProbeMappingResult.Resolved resolved = assertInstanceOf(
 				ProbeMappingResult.Resolved.class, result);
@@ -205,6 +228,72 @@ class ProbeMappingCacheProperties {
 		final boolean hasTail = fixture.totalSelectiveProbeCount > fixture.stdProbeCount;
 		assertEquals(hasTail, resolved.entryEvidenceAvailable());
 		assertEquals(anyTailHit, !resolved.enteredMethods().isEmpty());
+	}
+
+	@Property(tries = 250)
+	void tia_safe_is_superset_of_standard_and_isolated_on_shared_cache(
+			@ForAll("fixtureIndices") final int fixtureIndex,
+			@ForAll("hitDensityPercent") final int densityPercent,
+			@ForAll final long seed, @ForAll final boolean tiaSafeFirst)
+			throws IOException {
+		final FixtureData fixture = CORPUS.get(fixtureIndex);
+		final boolean[] probes = randomProbes(fixture.stdProbeCount,
+				densityPercent, seed);
+		final ProbeEvidence evidence = ProbeEvidence.from(
+				new ExecutionData(fixture.classId, fixture.className, probes),
+				EntryProbePolicy.NONE, fixture.fpNone);
+
+		final ProbeMappingResult first;
+		final ProbeMappingResult second;
+		if (tiaSafeFirst) {
+			first = SHARED_CACHE.resolve(fixture.classBytes,
+					FilterPolicy.TIA_SAFE, evidence);
+			second = SHARED_CACHE.resolve(fixture.classBytes,
+					FilterPolicy.STANDARD, evidence);
+		} else {
+			second = SHARED_CACHE.resolve(fixture.classBytes,
+					FilterPolicy.STANDARD, evidence);
+			first = SHARED_CACHE.resolve(fixture.classBytes,
+					FilterPolicy.TIA_SAFE, evidence);
+		}
+
+		final ProbeMappingResult.Resolved std = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, second);
+		final ProbeMappingCacheTest.StockCoverage stock = ProbeMappingCacheTest
+				.stockCoverage(fixture.classBytes, probes);
+		assertEquals(FilterPolicy.STANDARD, std.identity().filterPolicy());
+		assertEquals(stock.methods(), std.hitMethods(),
+				"STANDARD methods drifted after TIA_SAFE lookup for "
+						+ fixture.className);
+		assertEquals(stock.lines(), std.hitLines(),
+				"STANDARD lines drifted after TIA_SAFE lookup for "
+						+ fixture.className);
+
+		if (!fixture.staticSupported) {
+			final ProbeMappingResult.Unavailable unavail = assertInstanceOf(
+					ProbeMappingResult.Unavailable.class, first);
+			assertEquals(UnavailableReason.STOCK_FALLBACK_UNAVAILABLE,
+					unavail.reason());
+			return;
+		}
+
+		final ProbeMappingResult.Resolved tia = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, first);
+		assertEquals(FilterPolicy.TIA_SAFE, tia.identity().filterPolicy());
+		assertTrue(tia.hitMethods().containsAll(std.hitMethods()),
+				"TIA_SAFE methods must be a superset of STANDARD for "
+						+ fixture.className);
+		assertTrue(tia.hitLines().containsAll(std.hitLines()),
+				"TIA_SAFE lines must be a superset of STANDARD for "
+						+ fixture.className);
+		if (!fixture.hasGeneratedCode) {
+			assertEquals(std.hitMethods(), tia.hitMethods(),
+					"Non-generated class methods must match STANDARD for "
+							+ fixture.className);
+			assertEquals(std.hitLines(), tia.hitLines(),
+					"Non-generated class lines must match STANDARD for "
+							+ fixture.className);
+		}
 	}
 
 	private static boolean[] randomProbes(final int count,
