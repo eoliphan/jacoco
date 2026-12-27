@@ -126,7 +126,9 @@ public final class TiaEvidenceCollector {
 		final TiaCollectionRequest request = TiaCollectionRequest.builder()
 				.quiescent(quiescent).scope(TiaUncertaintyScope.JVM)
 				.testRunId(testRunId).build();
-		return agent.collectHitsAndReset(request, NOOP_LISTENER);
+		return Objects.requireNonNull(
+				agent.collectHitsAndReset(request, NOOP_LISTENER),
+				"agent.collectHitsAndReset returned null");
 	}
 
 	/**
@@ -172,8 +174,8 @@ public final class TiaEvidenceCollector {
 		final List<DeliveredClassHits> delivered = new ArrayList<>();
 		final TiaEvidenceMetadata[] startMetadata = new TiaEvidenceMetadata[1];
 
-		final TiaCollectionOutcome outcome = agent.collectHitsAndReset(request,
-				new ITiaEvidenceListener() {
+		final TiaCollectionOutcome outcome = Objects.requireNonNull(
+				agent.collectHitsAndReset(request, new ITiaEvidenceListener() {
 					@Override
 					public void onCollectionStart(
 							final TiaEvidenceMetadata metadata) {
@@ -184,8 +186,8 @@ public final class TiaEvidenceCollector {
 					public void onClassHits(final long classId,
 							final String className, final boolean[] probes,
 							final TiaClassLayoutProvenance layoutProvenance) {
-						if (className == null
-								|| !classNameFilter.test(className)) {
+						if (className != null
+								&& !classNameFilter.test(className)) {
 							return;
 						}
 						delivered.add(new DeliveredClassHits(classId, className,
@@ -197,7 +199,7 @@ public final class TiaEvidenceCollector {
 					public void onCollectionEnd(
 							final TiaEvidenceMetadata metadata) {
 					}
-				});
+				}), "agent.collectHitsAndReset returned null");
 
 		final TiaEvidenceMetadata effectiveMetadata = outcome
 				.getMetadata() != null ? outcome.getMetadata()
@@ -258,6 +260,16 @@ public final class TiaEvidenceCollector {
 		final String className = entry.className();
 		final boolean[] probes = entry.probes();
 		final TiaClassLayoutProvenance provenance = entry.layoutProvenance();
+
+		if (className == null || className.isBlank()) {
+			unresolvedClasses.add(new UnresolvedClassEvidence(classId,
+					className == null ? "<null>" : className,
+					UnavailableReason.CLASS_NAME_MISMATCH,
+					"Delivered class name was null or blank for class ID "
+							+ classId,
+					provenance));
+			return;
+		}
 
 		if (probes == null) {
 			unresolvedClasses.add(new UnresolvedClassEvidence(classId,

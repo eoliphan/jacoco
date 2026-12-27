@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -125,7 +126,14 @@ public interface ClassBytesProvider {
 			final Map<String, byte[]> classBytesByVmName) {
 		Objects.requireNonNull(classBytesByVmName,
 				"classBytesByVmName must not be null");
-		final Map<String, byte[]> copy = Map.copyOf(classBytesByVmName);
+		final Map<String, byte[]> copy = new LinkedHashMap<>();
+		for (final Map.Entry<String, byte[]> entry : classBytesByVmName
+				.entrySet()) {
+			validateVmClassName(entry.getKey());
+			Objects.requireNonNull(entry.getValue(),
+					"classBytes value must not be null for " + entry.getKey());
+			copy.put(entry.getKey(), entry.getValue().clone());
+		}
 		return vmClassName -> {
 			validateVmClassName(vmClassName);
 			final byte[] bytes = copy.get(vmClassName);

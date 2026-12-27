@@ -79,6 +79,12 @@ public record InvocationEvidence(String testRunId, String invocationId,
 					"affectedScope must not be null when completeness is "
 							+ completeness);
 		}
+		if (completeness == TiaEvidenceCompleteness.COMPLETE
+				&& affectedScope != null) {
+			throw new IllegalArgumentException(
+					"affectedScope must be null when completeness is COMPLETE: "
+							+ affectedScope);
+		}
 		attempts = List.copyOf(attempts);
 		final Map<ClassIdentity, ClassEvidence> mapCopy = new LinkedHashMap<>();
 		for (final Map.Entry<ClassIdentity, ClassEvidence> entry : unionClassEvidence

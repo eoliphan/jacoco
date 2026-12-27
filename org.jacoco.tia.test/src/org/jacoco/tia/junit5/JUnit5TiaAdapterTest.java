@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectMethod;
@@ -666,14 +667,64 @@ class JUnit5TiaAdapterTest {
 		assertNull(fromDir.loadClassBytes("../../etc/passwd"));
 		assertNull(fromDir.loadClassBytes("missing/Class"));
 
-		final ClassBytesProvider composite = ClassBytesProvider.composite(
-				vmName -> null,
-				ClassBytesProvider.fromMap(Map.of("in/Mem", new byte[] { 1 })),
-				fromDir);
-		assertTrue(Arrays.equals(new byte[] { 1 },
+		final byte[] mutableBytes = new byte[] { 1, 2, 3 };
+		final ClassBytesProvider mapProvider = ClassBytesProvider
+				.fromMap(Map.of("in/Mem", mutableBytes));
+		mutableBytes[0] = 99;
+		final ClassBytesProvider composite = ClassBytesProvider
+				.composite(vmName -> null, mapProvider, fromDir);
+		assertTrue(Arrays.equals(new byte[] { 1, 2, 3 },
 				composite.loadClassBytes("in/Mem")));
 		assertTrue(Arrays.equals(sampleBytes,
 				composite.loadClassBytes(SAMPLE_VM_NAME)));
+	}
+
+	@Test
+	void records_unresolved_evidence_when_delivered_class_name_is_null_and_enforces_complete_scope_invariant()
+			throws IOException {
+		final SampleLayout layout = inspectLayout(SampleTargets.class,
+				EntryProbePolicy.NONE);
+		final FakeTiaAgent agent = new FakeTiaAgent(TiaEntryProbePolicy.NONE);
+		final JUnit5TiaAdapter adapter = JUnit5TiaAdapter.builder()
+				.testRunId("null-name-run").agent(agent)
+				.classBytesProvider(ClassBytesProvider
+						.fromMap(Map.of(SAMPLE_VM_NAME, layout.bytes)))
+				.build();
+
+		final TestIdentifier id = syntheticTest("null-class-name");
+		adapter.executionStarted(id);
+		agent.nextRawListenerHit = listener -> listener.onClassHits(
+				layout.classId, null, layout.probesForMethod("alpha"),
+				layout.provenance());
+		adapter.executionFinished(id, TestExecutionResult.successful());
+
+		final InvocationEvidence inv = adapter
+				.getInvocationEvidence(id.getUniqueId()).orElseThrow();
+		assertEquals(TiaEvidenceCompleteness.INCOMPLETE, inv.completeness());
+		assertEquals(TiaUncertaintyScope.INVOCATION, inv.affectedScope());
+		assertEquals(1, inv.unresolvedClasses().size());
+		assertEquals(UnavailableReason.CLASS_NAME_MISMATCH,
+				inv.unresolvedClasses().get(0).reason());
+
+		final TiaCollectionOutcome completeOutcome = makeOutcome(
+				TiaCollectionRequest.quiescent(TiaUncertaintyScope.INVOCATION),
+				TiaCollectionStatus.COMPLETE, TiaDeliveryOutcome.DELIVERED,
+				TiaEvidenceCompleteness.COMPLETE, null);
+		assertThrows(IllegalArgumentException.class,
+				() -> new AttemptEvidence("r", "inv", "att-1", 1,
+						TestAttemptOutcome.SUCCESSFUL,
+						TiaEvidenceCompleteness.COMPLETE,
+						TiaUncertaintyScope.JVM, completeOutcome, Map.of(),
+						List.of()));
+		final AttemptEvidence validAttempt = new AttemptEvidence("r", "inv",
+				"att-1", 1, TestAttemptOutcome.SUCCESSFUL,
+				TiaEvidenceCompleteness.COMPLETE, null, completeOutcome,
+				Map.of(), List.of());
+		assertThrows(IllegalArgumentException.class,
+				() -> new InvocationEvidence("r", "inv", "d",
+						List.of(validAttempt), Map.of(), List.of(),
+						TiaEvidenceCompleteness.COMPLETE,
+						TiaUncertaintyScope.INVOCATION));
 	}
 
 	@Test
@@ -868,6 +919,7 @@ class JUnit5TiaAdapterTest {
 		private long seq;
 		private String sessionId = "fake-session";
 		private java.util.function.Function<TiaCollectionRequest, TiaCollectionOutcome> nextOutcomeOverride;
+		private java.util.function.Consumer<ITiaEvidenceListener> nextRawListenerHit;
 
 		FakeTiaAgent(final TiaEntryProbePolicy policy) {
 			this.policy = policy;
@@ -938,6 +990,11 @@ class JUnit5TiaAdapterTest {
 			final TiaEvidenceSnapshot snapshot = new TiaEvidenceSnapshot(
 					metadata, captured);
 			snapshot.accept(listener);
+			if (nextRawListenerHit != null) {
+				final var raw = nextRawListenerHit;
+				nextRawListenerHit = null;
+				raw.accept(listener);
+			}
 			final TiaCollectionStatus status = request.isQuiescent()
 					? TiaCollectionStatus.COMPLETE
 					: TiaCollectionStatus.NON_QUIESCENT;
