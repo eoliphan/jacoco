@@ -83,6 +83,13 @@ final class RepeatedAnalysisWorkload {
 			final EntryProbePolicy entryProbePolicy, final int sessionCount,
 			final int hitClassPercent, final int probeHitPercent)
 			throws IOException {
+		if (corpusPath == null) {
+			throw new IllegalArgumentException("corpusPath must not be null");
+		}
+		if (entryProbePolicy == null) {
+			throw new IllegalArgumentException(
+					"entryProbePolicy must not be null");
+		}
 		if (sessionCount <= 0) {
 			throw new IllegalArgumentException(
 					"sessionCount must be positive: " + sessionCount);
@@ -128,7 +135,7 @@ final class RepeatedAnalysisWorkload {
 			final ExecutionDataStore store = new ExecutionDataStore();
 			final ClassEntry[] sessionClasses = new ClassEntry[classesPerSession];
 			final ExecutionData[] sessionData = new ExecutionData[classesPerSession];
-			final int start = (s * 17) % corpusClassCount;
+			final int start = (int) (((long) s * 17L) % corpusClassCount);
 			for (int i = 0; i < classesPerSession; i++) {
 				final int index = (start + (int) ((long) i * corpusClassCount
 						/ classesPerSession)) % corpusClassCount;
@@ -155,6 +162,13 @@ final class RepeatedAnalysisWorkload {
 
 	static List<ClassEntry> loadCorpus(final String corpusPath,
 			final EntryProbePolicy entryProbePolicy) throws IOException {
+		if (corpusPath == null) {
+			throw new IllegalArgumentException("corpusPath must not be null");
+		}
+		if (entryProbePolicy == null) {
+			throw new IllegalArgumentException(
+					"entryProbePolicy must not be null");
+		}
 		final List<ClassBytes> raw;
 		final String requiredPrefix;
 		final boolean excludeTestAndBenchmarkHelpers;
@@ -230,10 +244,14 @@ final class RepeatedAnalysisWorkload {
 
 	private static org.jacoco.core.internal.flow.EntryProbePolicy toCorePolicy(
 			final EntryProbePolicy policy) {
+		if (policy == EntryProbePolicy.NONE) {
+			return org.jacoco.core.internal.flow.EntryProbePolicy.NONE;
+		}
 		if (policy == EntryProbePolicy.SELECTIVE) {
 			return org.jacoco.core.internal.flow.EntryProbePolicy.SELECTIVE;
 		}
-		return org.jacoco.core.internal.flow.EntryProbePolicy.NONE;
+		throw new IllegalArgumentException(
+				"Unsupported entryProbePolicy: " + policy);
 	}
 
 	private static int markRepresentativeProbes(final boolean[] probes,
@@ -256,6 +274,9 @@ final class RepeatedAnalysisWorkload {
 
 	private static int markExactCount(final boolean[] probes, final int offset,
 			final int length, final int targetHits, final Random random) {
+		if (targetHits <= 0 || length <= 0) {
+			return 0;
+		}
 		if (targetHits >= length) {
 			for (int i = 0; i < length; i++) {
 				probes[offset + i] = true;

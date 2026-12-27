@@ -157,6 +157,7 @@ public class ProbeMappingCacheBenchmarkTest {
 				assertTrue(result.isAvailable());
 			}
 		};
+		assertTrue(noneBenchmark.getCorpusTotalBytes() > 100000L);
 		assertTrue(noneBenchmark.getTotalStandardProbes() > 0);
 		final ProbeMappingCache builtNone = noneBenchmark.buildCache(noop);
 		assertEquals(noneBenchmark.getCorpusClassCount(),
@@ -197,6 +198,17 @@ public class ProbeMappingCacheBenchmarkTest {
 		assertEquals(0L, noneSnapshot.stats.stockFallbacks());
 		assertTrue(
 				noneSnapshot.formatReport().contains("Mean memory per class"));
+
+		final ProbeMappingCacheMemoryReport.MemorySnapshot selectiveSnapshot = ProbeMappingCacheMemoryReport
+				.measure(RepeatedAnalysisWorkload.CLASSPATH_CORE_CORPUS,
+						EntryProbePolicy.SELECTIVE);
+		assertEquals(noneSnapshot.classCount, selectiveSnapshot.classCount);
+		assertTrue(selectiveSnapshot.totalProbes > noneSnapshot.totalProbes);
+		assertTrue(
+				selectiveSnapshot.netEntriesBytes >= noneSnapshot.netEntriesBytes);
+		assertEquals(selectiveSnapshot.classCount,
+				selectiveSnapshot.stats.builds());
+		assertEquals(0L, selectiveSnapshot.stats.stockFallbacks());
 	}
 
 	private static ClassHitSummary fromStockCoverage(

@@ -184,6 +184,11 @@ public class ProbeMappingCacheBenchmark {
 				final ProbeMappingResult result = cache.resolve(
 						classes[j].classBytes.bytes, FilterPolicy.STANDARD,
 						evidence);
+				if (!result.isAvailable()) {
+					throw new IllegalStateException(
+							"ProbeMappingCache resolution unavailable for "
+									+ classes[j].className + ": " + result);
+				}
 				consumer.accept(i, j, result);
 				resolvedClasses++;
 			}

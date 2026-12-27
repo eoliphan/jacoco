@@ -47,6 +47,8 @@ public final class ProbeMappingCacheMemoryReport {
 
 	private static final int CONCURRENT_HASH_MAP_NODE_BYTES = 32;
 
+	private static final int MAX_CONCURRENT_HASH_MAP_CAPACITY = 1 << 30;
+
 	private ProbeMappingCacheMemoryReport() {
 	}
 
@@ -239,7 +241,8 @@ public final class ProbeMappingCacheMemoryReport {
 
 	private static int concurrentHashMapTableCapacity(final int size) {
 		int capacity = 16;
-		while (size >= (capacity - (capacity >>> 2))) {
+		while (capacity < MAX_CONCURRENT_HASH_MAP_CAPACITY
+				&& size >= (capacity - (capacity >>> 2))) {
 			capacity <<= 1;
 		}
 		return capacity;
