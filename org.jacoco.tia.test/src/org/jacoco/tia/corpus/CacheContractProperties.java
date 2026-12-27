@@ -46,7 +46,6 @@ import org.jacoco.tia.ProbeMappingResult;
 import org.jacoco.tia.UnavailableReason;
 import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ByteVector;
-import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
@@ -139,11 +138,6 @@ class CacheContractProperties {
 	}
 
 	@Provide
-	Arbitrary<CorpusEntry> kotlinEntries() {
-		return Arbitraries.of(KOTLIN_ENTRIES);
-	}
-
-	@Provide
 	Arbitrary<CorpusEntry> kotlinFragmentEntries() {
 		return Arbitraries.of(KOTLIN_FRAGMENT_ENTRIES);
 	}
@@ -231,6 +225,21 @@ class CacheContractProperties {
 
 		assertTrue(classesWithFragmentFilteredLineDivergence > 0,
 				"Expected at least one Kotlin SMAP fixture where pre-filter fragments diverge from filtered caller lines");
+
+		// Confirm non-fragment Kotlin corpus classes produce empty fragments
+		// matching StockKotlinFragmentOracle (no false-positive fragments).
+		for (final CorpusEntry entry : KOTLIN_ENTRIES) {
+			if (!KOTLIN_FRAGMENT_ENTRIES.contains(entry)) {
+				final boolean[] full = new boolean[entry.standardProbeCount()];
+				Arrays.fill(full, true);
+				final ProbeMappingResult.Resolved resolved = assertKotlinFragmentParity(
+						cache, entry, EntryProbePolicy.NONE, full,
+						"NON_FRAGMENT_FULL", 0L);
+				assertTrue(resolved.hitFragments().isEmpty(),
+						() -> "Unexpected non-empty fragments for non-SMAP Kotlin entry "
+								+ entry);
+			}
+		}
 	}
 
 	@Property(tries = 300, afterFailure = AfterFailureMode.SAMPLE_FIRST)

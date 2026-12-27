@@ -71,7 +71,7 @@ Run locally on JDK 21:
 | `org.jacoco.tia.ClassProbeMapBuilder$LongList` | Builder CSR fragment accumulator | 15 | 11 | 73.3% | 3 | 1 |
 | `org.jacoco.tia.ClassProbeMapBuilder$MetadataOutcome` | Prefix metadata outcome record | 4 | 4 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StandardProbeDescriptor` | Probe descriptor record | 1 | 1 | 100.0% | 0 | 0 |
-| `org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor` | Static class visitor and SMAP mapper | 66 | 60 | 90.9% | 6 | 0 |
+| `org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor` | Static class visitor and SMAP mapper | 66 | 62 | 93.9% | 4 | 0 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor$StaticMethodVisitor` | Static method CFG and probe visitor | 85 | 77 | 90.6% | 7 | 1 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StaticInstruction` | Static instruction probe propagation | 36 | 32 | 88.9% | 4 | 0 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StaticInstructionsBuilder` | Static CFG builder | 23 | 22 | 95.7% | 1 | 0 |
@@ -97,9 +97,9 @@ Run locally on JDK 21:
 | `org.jacoco.tia.TiaSafeFilter` | ADR-0012 TIA_SAFE filter adapter | 44 | 41 | 93.2% | 3 | 0 |
 | `org.jacoco.tia.TiaSafeFilter$AdaptedFilterContext` | Filter context adapter | 9 | 9 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.UnavailableReason` | Pure enum | 0 | 0 | N/A | 0 | 0 |
-| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map)** | | **1225** | **1130** | **92.2%** | **74** | **21** |
-| **Total (all PIT targets: runtime/data + reconciliation + cache)** | | **1772** | **1663** | **93.8%** | **87** | **22** |
-| **Subtotal (all new TIA production logic)** | | **1728** | **1619** | **93.7%** | **87** | **22** |
+| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map)** | | **1225** | **1132** | **92.4%** | **72** | **21** |
+| **Total (all PIT targets: runtime/data + reconciliation + cache)** | | **1772** | **1665** | **94.0%** | **85** | **22** |
+| **Subtotal (all new TIA production logic)** | | **1728** | **1621** | **93.8%** | **85** | **22** |
 
 ### Justified Exclusions
 

@@ -166,9 +166,8 @@ class EntryProbeMappingTest {
 			throws Exception {
 		// Java 8 and Java 11 interfaces + interleaved abstract/native/const
 		// (real Instrumenter <clinit>, constructor, and implicit exception
-		// tests
-		// live in ProbeMappingInstrumenterIntegrationTest so this class runs
-		// under PIT without DisableJacocoTransformer interference)
+		// cases live in ProbeMappingInstrumenterIntegrationTest so this class
+		// runs under PIT without DisableJacocoTransformer interference)
 		assertExactTailOrder(
 				ProbeMappingCacheTest.classBytesOf(Java8InterfaceFixture.class),
 				List.of(new MethodId("defaultMethod", "(Ljava/lang/String;)I"),
