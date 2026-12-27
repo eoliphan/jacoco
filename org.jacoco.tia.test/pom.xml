@@ -40,6 +40,7 @@
     <jcstress.version>0.16</jcstress.version>
     <pitest.version>1.31.1</pitest.version>
     <pitest-junit5.version>1.2.3</pitest-junit5.version>
+    <tia.corpus.expectedBytecodeVersion></tia.corpus.expectedBytecodeVersion>
   </properties>
 
   <dependencyManagement>
@@ -127,6 +128,9 @@
           <argLine>@{argLine} -Xverify:all</argLine>
           <systemPropertyVariables>
             <jqwik.database>${project.build.directory}/jqwik-database</jqwik.database>
+            <tia.corpus.root>${project.basedir}/..</tia.corpus.root>
+            <tia.corpus.report.dir>${project.build.directory}/tia-corpus-report</tia.corpus.report.dir>
+            <tia.corpus.expectedBytecodeVersion>${tia.corpus.expectedBytecodeVersion}</tia.corpus.expectedBytecodeVersion>
           </systemPropertyVariables>
           <includes>
             <include>**/Test*.java</include>
@@ -287,6 +291,8 @@
               <crossModule>true</crossModule>
               <jvmArgs>
                 <param>-Djqwik.database=${project.build.directory}/jqwik-database</param>
+                <param>-Dtia.corpus.root=${project.basedir}/..</param>
+                <param>-Dtia.corpus.report.dir=${project.build.directory}/tia-corpus-report</param>
               </jvmArgs>
               <excludedClasses>
                 <param>*Test</param>

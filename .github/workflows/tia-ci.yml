@@ -100,13 +100,23 @@ jobs:
           path: org.jacoco.doc/target/site/jacoco-aggregate/
           if-no-files-found: error
 
+      - name: Compile validation corpus fixtures (JDK ${{ matrix.jdk }})
+        run: |
+          set -euo pipefail
+          ./mvnw -V -B -e test-compile -Ptia-fork \
+            -Dbytecode.version=${{ matrix.jdk }} \
+            -pl 'org.jacoco.core.test,org.jacoco.core.test.validation,!org.jacoco.doc,!jacoco,!org.jacoco.benchmarks,!org.jacoco.agent.rt.test,!org.jacoco.ant.test' \
+            -am -amd \
+            -Djacoco.skip=true
+
       - name: Build, validate & test org.jacoco.tia modules (Java 21 tia-fork mode)
         id: tia-tests
         run: |
           set -euo pipefail
           ./mvnw -V -B -e clean verify -Ptia-fork \
             -pl org.jacoco.tia,org.jacoco.tia.test -am \
-            -Djacoco.skip=true
+            -Djacoco.skip=true \
+            -Dtia.corpus.expectedBytecodeVersion=${{ matrix.jdk }}
           for report in \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml \
@@ -115,7 +125,9 @@ jobs:
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectionOutcomeProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.BytecodeVerificationSupportTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.InstrumentationFuzzProperties.xml \
-            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.validation.ValidationCorpusVerifierTest.xml; do
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.validation.ValidationCorpusVerifierTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.ValidationCorpusDiscoveryTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.CorpusParityProperties.xml; do
             test -s "$report"
             grep -q 'tests="[1-9][0-9]*"' "$report"
             grep -q 'errors="0"' "$report"
@@ -126,14 +138,26 @@ jobs:
             org.jacoco.tia/target/classes/org/jacoco/tia/ProbeHits.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsTest.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsProperties.class \
-            org.jacoco.tia.test/target/classes/org/jacoco/tia/fuzz/InstrumentationFuzzProperties.class; do
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/fuzz/InstrumentationFuzzProperties.class \
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/corpus/CorpusParityProperties.class; do
             javap_out="$(javap -v "$class_file")"
             grep -Fq "major version: 65" <<< "$javap_out"
+          done
+          manifest_txt="org.jacoco.tia.test/target/tia-corpus-report/corpus-manifest.txt"
+          manifest_json="org.jacoco.tia.test/target/tia-corpus-report/corpus-manifest.json"
+          test -s "$manifest_txt"
+          test -s "$manifest_json"
+          for group in JAVA KOTLIN SCALA GROOVY JDK; do
+            grep -Eq -- "- ${group}: [1-9][0-9]* classes" "$manifest_txt"
           done
           {
             echo "### TIA companion module tests (JDK ${{ matrix.jdk }})"
             echo '```'
             cat org.jacoco.tia.test/target/surefire-reports/*.txt
+            echo '```'
+            echo "### TIA differential corpus summary (JDK ${{ matrix.jdk }})"
+            echo '```'
+            sed '/^Exercised classes (/,$d' "$manifest_txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -143,6 +167,14 @@ jobs:
         with:
           name: tia-surefire-reports-jdk${{ matrix.jdk }}
           path: org.jacoco.tia.test/target/surefire-reports/
+          if-no-files-found: error
+
+      - name: Upload TIA exercised corpus manifest
+        if: success() && steps.tia-tests.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tia-corpus-manifest-jdk${{ matrix.jdk }}
+          path: org.jacoco.tia.test/target/tia-corpus-report/
           if-no-files-found: error
 
       - name: Upload TIA failing jqwik seeds
@@ -259,6 +291,15 @@ jobs:
           key: tia-heavy-${{ matrix.arch }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
           restore-keys: |
             tia-heavy-${{ matrix.arch }}-
+
+      - name: Compile validation corpus fixtures (JDK 21)
+        run: |
+          set -euo pipefail
+          ./mvnw -V -B -e test-compile -Ptia-fork \
+            -Dbytecode.version=21 \
+            -pl 'org.jacoco.core.test,org.jacoco.core.test.validation,!org.jacoco.doc,!jacoco,!org.jacoco.benchmarks,!org.jacoco.agent.rt.test,!org.jacoco.ant.test' \
+            -am -amd \
+            -Djacoco.skip=true
 
       - name: Run jcstress suite
         id: jcstress
