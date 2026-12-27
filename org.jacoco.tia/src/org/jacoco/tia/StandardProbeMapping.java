@@ -199,6 +199,10 @@ final class StandardProbeMapping {
 		return MessageDigest.isEqual(this.classBytesSha256, candidateSha256);
 	}
 
+	byte[] classBytesSha256() {
+		return classBytesSha256;
+	}
+
 	byte[] standardPrefixSha256() {
 		return standardPrefixSha256;
 	}
@@ -235,6 +239,46 @@ final class StandardProbeMapping {
 
 	boolean staticMappingSupported() {
 		return staticMappingSupported;
+	}
+
+	MethodId[] methods() {
+		return methods;
+	}
+
+	int[] methodProbeOffsets() {
+		return methodProbeOffsets;
+	}
+
+	boolean[] filteredMethods() {
+		return filteredMethods;
+	}
+
+	int[] standardProbeToMethod() {
+		return standardProbeToMethod;
+	}
+
+	int[] probeLineOffsets() {
+		return probeLineOffsets;
+	}
+
+	int[] probeLines() {
+		return probeLines;
+	}
+
+	String[] fragmentClassNames() {
+		return fragmentClassNames;
+	}
+
+	int[] probeFragmentOffsets() {
+		return probeFragmentOffsets;
+	}
+
+	int[] probeFragmentClassIndices() {
+		return probeFragmentClassIndices;
+	}
+
+	int[] probeFragmentLines() {
+		return probeFragmentLines;
 	}
 
 	Set<MethodId> resolveStandardMethodsStatic(final List<Integer> hitIds) {
