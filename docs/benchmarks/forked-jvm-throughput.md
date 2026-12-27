@@ -3,7 +3,7 @@
 This report records reproducible end-to-end throughput measurements across forked Java Virtual Machines (JVMs) for issue #46 (parent #9).
 It compares three modes: `BASELINE` (no JaCoCo or Test Impact Analysis (TIA) agent), `STOCK_JACOCO` (packaged shaded `jacocoagent.jar` with `.exec` serialization and stock `Analyzer`), and `TIA_SPI` (packaged shaded `jacocoagent.jar` with fused in-JVM TIA Service Provider Interface (SPI) collection via `JUnit5TiaAdapter` and `ProbeMappingCache`).
 All runs in this report use `entryprobes=false` (`EntryProbePolicy.NONE`).
-Downstream issue #54 (under #11) will repeat these exact commands with `--entry-probes=true`.
+Downstream issue #54 (under #11) repeats these exact commands with `--entry-probes=true` in [entry-probes-checkpoint.md](entry-probes-checkpoint.md).
 
 ## Gate Status for Issue #12
 
@@ -219,7 +219,9 @@ Key observations from isolated startup:
 
 ## Repeating These Measurements in Issue #54 (`entryprobes=true`)
 
-Issue #54 (under #11) can repeat this checkpoint on the identical workload, suite presets, fork counts, and trial settings by replacing `--entry-probes=false` with `--entry-probes=true` in the four commands under [Run Settings and Reproducible Commands](#run-settings-and-reproducible-commands):
+The completed `--entry-probes=true` checkpoint and side-by-side comparison against these results are published in [entry-probes-checkpoint.md](entry-probes-checkpoint.md).
+
+Issue #54 (under #11) repeats this checkpoint on the identical workload, suite presets, fork counts, and trial settings by replacing `--entry-probes=false` with `--entry-probes=true` in the four commands under [Run Settings and Reproducible Commands](#run-settings-and-reproducible-commands):
 
 1. Build `org.jacoco.benchmarks/target/benchmarks.jar` with `./mvnw -V -B -e clean verify -Ptia-fork -pl org.jacoco.benchmarks -am -Djacoco.skip=true -Dmaven.javadoc.skip=true`.
 2. Run Suites 1 through 4 on the same JDK 21 runtime with `--entry-probes=true`, keeping `--modes=BASELINE,STOCK_JACOCO,TIA_SPI`, `--forks=1,2,4,8`, `--warmup-trials=1`, `--trials=3` (Suite 1) and `--trials=5` (Suites 2 through 4), and `--xmx=512m`.

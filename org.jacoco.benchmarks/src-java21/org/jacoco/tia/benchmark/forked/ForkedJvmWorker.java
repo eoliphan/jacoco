@@ -239,6 +239,7 @@ public final class ForkedJvmWorker {
 		int unresolvedClasses = 0;
 		long totalHitMethods = 0L;
 		long totalHitLines = 0L;
+		long totalEnteredMethods = 0L;
 		long cacheBuilds = 0L;
 		long cacheHits = 0L;
 		long cacheStockFallbacks = 0L;
@@ -261,8 +262,21 @@ public final class ForkedJvmWorker {
 						? new TreeMap<String, StockJacocoTestExecutionListener.ClassHitSummary>()
 						: null;
 				for (final ClassEvidence ce : byClass.values()) {
+					if (ce.entryEvidenceAvailable() != config.entryProbes) {
+						throw new AssertionError(
+								"ClassEvidence.entryEvidenceAvailable mismatch for "
+										+ ce.className() + ": expected="
+										+ config.entryProbes + ", actual="
+										+ ce.entryEvidenceAvailable());
+					}
+					if (!config.entryProbes && !ce.enteredMethods().isEmpty()) {
+						throw new AssertionError(
+								"Unexpected enteredMethods when entryProbes=false for "
+										+ ce.className());
+					}
 					totalHitMethods += ce.hitMethods().size();
 					totalHitLines += ce.hitLines().size();
+					totalEnteredMethods += ce.enteredMethods().size();
 					if (normalized != null) {
 						final Set<MethodId> sortedMethods = new TreeSet<MethodId>(
 								new StockJacocoTestExecutionListener.MethodIdComparator());
@@ -359,6 +373,8 @@ public final class ForkedJvmWorker {
 				Integer.toString(unresolvedClasses));
 		report.setProperty("totalHitMethods", Long.toString(totalHitMethods));
 		report.setProperty("totalHitLines", Long.toString(totalHitLines));
+		report.setProperty("totalEnteredMethods",
+				Long.toString(totalEnteredMethods));
 		report.setProperty("cacheBuilds", Long.toString(cacheBuilds));
 		report.setProperty("cacheHits", Long.toString(cacheHits));
 		report.setProperty("cacheStockFallbacks",

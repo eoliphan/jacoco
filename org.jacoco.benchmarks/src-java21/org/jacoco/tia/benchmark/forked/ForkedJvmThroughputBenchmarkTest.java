@@ -65,14 +65,27 @@ public class ForkedJvmThroughputBenchmarkTest {
 	@Test
 	public void end_to_end_tia_spi_matches_stock_jacoco_parity_and_baseline_across_forks()
 			throws Exception {
+		verifyEndToEndParityAcrossForks(false);
+	}
+
+	@Test
+	public void end_to_end_tia_spi_matches_stock_jacoco_parity_and_baseline_across_forks_with_entry_probes()
+			throws Exception {
+		verifyEndToEndParityAcrossForks(true);
+	}
+
+	private static void verifyEndToEndParityAcrossForks(
+			final boolean entryProbes) throws Exception {
 		// Use 4 suite classes (60 JUnit 5 tests) and 32 synthetic modules with
 		// -Xverify:all so verification stays fast while testing full bytecode
 		// verification, packaged shaded jacocoagent.jar loading, and
 		// bit-for-bit
 		// per-test method/line parity across 2 forked JVMs.
+		final String suiteName = entryProbes ? "verify-e2e-entry"
+				: "verify-e2e";
 		final ForkedJvmThroughputRunner.RunSpec baselineSpec = new ForkedJvmThroughputRunner.RunSpec(
-				"verify-e2e", ForkedJvmWorker.BenchmarkMode.BASELINE, 2, 4, 32,
-				1, 8, 0, 0L, 0, 1, false, false, true, "256m", null);
+				suiteName, ForkedJvmWorker.BenchmarkMode.BASELINE, 2, 4, 32, 1,
+				8, 0, 0L, 0, 1, entryProbes, false, true, "256m", null);
 		final ForkedJvmThroughputRunner.ConfigSummary baseline = ForkedJvmThroughputRunner
 				.runConfiguration(baselineSpec);
 		assertEquals(1, baseline.trials.size());
@@ -89,15 +102,15 @@ public class ForkedJvmThroughputBenchmarkTest {
 		}
 
 		final ForkedJvmThroughputRunner.RunSpec stockSpec = new ForkedJvmThroughputRunner.RunSpec(
-				"verify-e2e", ForkedJvmWorker.BenchmarkMode.STOCK_JACOCO, 2, 4,
-				32, 1, 8, 0, 0L, 0, 1, false, true, true, "256m", null);
+				suiteName, ForkedJvmWorker.BenchmarkMode.STOCK_JACOCO, 2, 4, 32,
+				1, 8, 0, 0L, 0, 1, entryProbes, true, true, "256m", null);
 		final ForkedJvmThroughputRunner.ConfigSummary stock = ForkedJvmThroughputRunner
 				.runConfiguration(stockSpec);
 		assertEquals(60, stock.trials.get(0).totalTestsExecuted());
 
 		final ForkedJvmThroughputRunner.RunSpec tiaSpec = new ForkedJvmThroughputRunner.RunSpec(
-				"verify-e2e", ForkedJvmWorker.BenchmarkMode.TIA_SPI, 2, 4, 32,
-				1, 8, 0, 0L, 0, 1, false, true, true, "256m", null);
+				suiteName, ForkedJvmWorker.BenchmarkMode.TIA_SPI, 2, 4, 32, 1,
+				8, 0, 0L, 0, 1, entryProbes, true, true, "256m", null);
 		final ForkedJvmThroughputRunner.ConfigSummary tia = ForkedJvmThroughputRunner
 				.runConfiguration(tiaSpec);
 		assertEquals(60, tia.trials.get(0).totalTestsExecuted());
@@ -115,6 +128,7 @@ public class ForkedJvmThroughputBenchmarkTest {
 
 		long tiaMethods = 0L;
 		long tiaLines = 0L;
+		long tiaEnteredMethods = 0L;
 		long tiaCacheBuilds = 0L;
 		long tiaCacheHits = 0L;
 		for (final ForkedJvmThroughputRunner.ForkResult f : tia.trials
@@ -129,12 +143,19 @@ public class ForkedJvmThroughputBenchmarkTest {
 			assertTrue("Expected ProbeMappingCache hits > 0", f.cacheHits > 0L);
 			tiaMethods += f.totalHitMethods;
 			tiaLines += f.totalHitLines;
+			tiaEnteredMethods += f.totalEnteredMethods;
 			tiaCacheBuilds += f.cacheBuilds;
 			tiaCacheHits += f.cacheHits;
 		}
 
 		assertTrue(tiaMethods > 0L);
 		assertTrue(tiaLines > 0L);
+		if (entryProbes) {
+			assertTrue("Expected entered methods > 0 when entryProbes=true",
+					tiaEnteredMethods > 0L);
+		} else {
+			assertEquals(0L, tiaEnteredMethods);
+		}
 		assertEquals("Total hit methods must match stock JaCoCo exactly",
 				stockMethods, tiaMethods);
 		assertEquals("Total hit lines must match stock JaCoCo exactly",
@@ -154,9 +175,21 @@ public class ForkedJvmThroughputBenchmarkTest {
 	@Test
 	public void shared_heavy_startup_is_measured_separately_across_forks()
 			throws Exception {
+		verifySharedHeavyStartup(false);
+	}
+
+	@Test
+	public void shared_heavy_startup_is_measured_separately_across_forks_with_entry_probes()
+			throws Exception {
+		verifySharedHeavyStartup(true);
+	}
+
+	private static void verifySharedHeavyStartup(final boolean entryProbes)
+			throws Exception {
 		final ForkedJvmThroughputRunner.RunSpec startupSpec = new ForkedJvmThroughputRunner.RunSpec(
-				"verify-startup", ForkedJvmWorker.BenchmarkMode.TIA_SPI, 2, 0,
-				24, 1, 8, 500, 120L, 0, 1, false, false, false, "256m", null);
+				entryProbes ? "verify-startup-entry" : "verify-startup",
+				ForkedJvmWorker.BenchmarkMode.TIA_SPI, 2, 0, 24, 1, 8, 500,
+				120L, 0, 1, entryProbes, false, entryProbes, "256m", null);
 		final ForkedJvmThroughputRunner.ConfigSummary summary = ForkedJvmThroughputRunner
 				.runConfiguration(startupSpec);
 		assertEquals(0, summary.trials.get(0).totalTestsExecuted());

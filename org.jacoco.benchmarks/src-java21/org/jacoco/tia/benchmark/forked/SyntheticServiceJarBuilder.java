@@ -104,6 +104,26 @@ public final class SyntheticServiceJarBuilder {
 		return new BuildSummary(targetJar, moduleCount, totalBytes);
 	}
 
+	/**
+	 * Generates deterministic Java 21 bytecode for generated module
+	 * {@code moduleIndex}.
+	 *
+	 * @param moduleIndex
+	 *            zero-based module index (must be non-negative)
+	 * @return raw uninstrumented class file bytes
+	 */
+	public static byte[] generateClassBytes(final int moduleIndex) {
+		if (moduleIndex < 0) {
+			throw new IllegalArgumentException(
+					"moduleIndex must be non-negative: " + moduleIndex);
+		}
+		final String simpleName = String.format("ServiceModule%04d",
+				Integer.valueOf(moduleIndex));
+		final String internalName = GENERATED_PACKAGE_INTERNAL + "/"
+				+ simpleName;
+		return generateClassBytes(internalName, simpleName, moduleIndex);
+	}
+
 	static byte[] generateClassBytes(final String internalName,
 			final String simpleName, final int moduleIndex) {
 		final ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
