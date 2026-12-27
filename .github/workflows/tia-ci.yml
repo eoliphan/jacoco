@@ -129,15 +129,25 @@ jobs:
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.InstrumentationFuzzProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.validation.ValidationCorpusVerifierTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.ValidationCorpusDiscoveryTest.xml \
-            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.CorpusParityProperties.xml; do
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.CorpusParityProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.selector.MutantSelectionComparatorTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.selector.ExternalProcessSelectorAdapterTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.mutation.MutationSelectionHarnessIntegrationTest.xml; do
             test -s "$report"
             grep -q 'tests="[1-9][0-9]*"' "$report"
             grep -q 'errors="0"' "$report"
             grep -q 'failures="0"' "$report"
             grep -q 'skipped="0"' "$report"
           done
+          ext_selector_report="org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.mutation.ExternalSelectorCorpusVerificationTest.xml"
+          test -s "$ext_selector_report"
+          grep -q 'tests="1"' "$ext_selector_report"
+          grep -q 'errors="0"' "$ext_selector_report"
+          grep -q 'failures="0"' "$ext_selector_report"
+          grep -q 'skipped="1"' "$ext_selector_report"
           for class_file in \
             org.jacoco.tia/target/classes/org/jacoco/tia/ProbeHits.class \
+            org.jacoco.tia/target/classes/org/jacoco/tia/selector/MutantSelectionComparator.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsTest.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsProperties.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/fuzz/InstrumentationFuzzProperties.class \
@@ -152,6 +162,17 @@ jobs:
           for group in JAVA KOTLIN SCALA GROOVY JDK; do
             grep -Eq -- "- ${group}: [1-9][0-9]* classes" "$manifest_txt"
           done
+          mutation_txt="org.jacoco.tia.test/target/tia-mutation-selection-report/mutation-selection-report.txt"
+          mutation_json="org.jacoco.tia.test/target/tia-mutation-selection-report/mutation-selection-report.json"
+          test -s "$mutation_txt"
+          test -s "$mutation_json"
+          grep -Fq "Status: SKIPPED_SELECTOR_UNAVAILABLE" "$mutation_txt"
+          grep -Fq "Passing Selection Result: false" "$mutation_txt"
+          grep -Fq "Total Mutants: 21" "$mutation_txt"
+          grep -Fq "Killed: 15" "$mutation_txt"
+          grep -Fq "Survived: 2" "$mutation_txt"
+          grep -Fq "Invalid: 2" "$mutation_txt"
+          grep -Fq "Demonstrated Equivalent: 2" "$mutation_txt"
           {
             echo "### TIA companion module tests (JDK ${{ matrix.jdk }})"
             echo '```'
@@ -160,6 +181,10 @@ jobs:
             echo "### TIA differential corpus summary (JDK ${{ matrix.jdk }})"
             echo '```'
             sed '/^Exercised classes (/,$d' "$manifest_txt"
+            echo '```'
+            echo "### TIA mutant vs external selector report (JDK ${{ matrix.jdk }})"
+            echo '```'
+            cat "$mutation_txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -177,6 +202,14 @@ jobs:
         with:
           name: tia-corpus-manifest-jdk${{ matrix.jdk }}
           path: org.jacoco.tia.test/target/tia-corpus-report/
+          if-no-files-found: error
+
+      - name: Upload TIA mutation selection report
+        if: (success() || failure()) && (steps.tia-tests.outcome == 'success' || steps.tia-tests.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: tia-mutation-selection-report-jdk${{ matrix.jdk }}
+          path: org.jacoco.tia.test/target/tia-mutation-selection-report/
           if-no-files-found: error
 
       - name: Upload TIA failing jqwik seeds
@@ -411,6 +444,24 @@ jobs:
               "org.jacoco.tia.ScopeTarget",
               "org.jacoco.tia.ScopedEvidence",
               "org.jacoco.tia.TiaEvidenceCollector",
+              "org.jacoco.tia.selector.ChangedTarget",
+              "org.jacoco.tia.selector.ComparisonStatus",
+              "org.jacoco.tia.selector.CorpusScope",
+              "org.jacoco.tia.selector.ExternalProcessSelectorAdapter",
+              "org.jacoco.tia.selector.ExternalSelectorAdapter",
+              "org.jacoco.tia.selector.ExternalSelectorConfig",
+              "org.jacoco.tia.selector.MutantClassification",
+              "org.jacoco.tia.selector.MutantComparisonEntry",
+              "org.jacoco.tia.selector.MutantDescriptor",
+              "org.jacoco.tia.selector.MutantExecutionResult",
+              "org.jacoco.tia.selector.MutantSelectionComparator",
+              "org.jacoco.tia.selector.MutantSelectionReport",
+              "org.jacoco.tia.selector.MutantSelectionReportFormatter",
+              "org.jacoco.tia.selector.SelectionMiss",
+              "org.jacoco.tia.selector.SelectionRequest",
+              "org.jacoco.tia.selector.SelectionResult",
+              "org.jacoco.tia.selector.SelectorAvailability",
+              "org.jacoco.tia.selector.SelectorProvenance",
               "org.jacoco.core.data.ExecutionData",
               "org.jacoco.core.data.ExecutionDataStore",
               "org.jacoco.core.data.ProbeScanner",
@@ -428,6 +479,10 @@ jobs:
               "org.jacoco.tia.AttributionKind",
               "org.jacoco.tia.CompletenessGapReason",
               "org.jacoco.tia.JvmLifecycleStatus",
+              "org.jacoco.tia.selector.ComparisonStatus",
+              "org.jacoco.tia.selector.ExternalSelectorAdapter",
+              "org.jacoco.tia.selector.MutantClassification",
+              "org.jacoco.tia.selector.SelectionRequest",
           }
           new_tia_classes = {
               "org.jacoco.tia.ProbeHits",
@@ -444,6 +499,24 @@ jobs:
               "org.jacoco.tia.ScopeTarget",
               "org.jacoco.tia.ScopedEvidence",
               "org.jacoco.tia.TiaEvidenceCollector",
+              "org.jacoco.tia.selector.ChangedTarget",
+              "org.jacoco.tia.selector.ComparisonStatus",
+              "org.jacoco.tia.selector.CorpusScope",
+              "org.jacoco.tia.selector.ExternalProcessSelectorAdapter",
+              "org.jacoco.tia.selector.ExternalSelectorAdapter",
+              "org.jacoco.tia.selector.ExternalSelectorConfig",
+              "org.jacoco.tia.selector.MutantClassification",
+              "org.jacoco.tia.selector.MutantComparisonEntry",
+              "org.jacoco.tia.selector.MutantDescriptor",
+              "org.jacoco.tia.selector.MutantExecutionResult",
+              "org.jacoco.tia.selector.MutantSelectionComparator",
+              "org.jacoco.tia.selector.MutantSelectionReport",
+              "org.jacoco.tia.selector.MutantSelectionReportFormatter",
+              "org.jacoco.tia.selector.SelectionMiss",
+              "org.jacoco.tia.selector.SelectionRequest",
+              "org.jacoco.tia.selector.SelectionResult",
+              "org.jacoco.tia.selector.SelectorAvailability",
+              "org.jacoco.tia.selector.SelectorProvenance",
               "org.jacoco.core.data.ProbeScanner",
               "org.jacoco.core.data.ProbeScannerJava21",
               "org.jacoco.core.runtime.CollectionOutcome",
@@ -532,7 +605,7 @@ jobs:
               c_tot, c_det, c_surv, c_nocov = counts[cls]
               c_pct = 100.0 * c_det / c_tot
               print(f"  - `{cls}`: {c_det}/{c_tot} ({c_pct:.1f}%, survived={c_surv}, no_coverage={c_nocov})")
-          print("- Enum classes in scope with 0 generated mutations: `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`, `org.jacoco.tia.AttributionKind`, `org.jacoco.tia.CompletenessGapReason`, `org.jacoco.tia.JvmLifecycleStatus`")
+          print("- Zero-mutation enums/interfaces/trivial records in scope: `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`, `org.jacoco.tia.AttributionKind`, `org.jacoco.tia.CompletenessGapReason`, `org.jacoco.tia.JvmLifecycleStatus`, `org.jacoco.tia.selector.ComparisonStatus`, `org.jacoco.tia.selector.ExternalSelectorAdapter`, `org.jacoco.tia.selector.MutantClassification`, `org.jacoco.tia.selector.SelectionRequest`")
 
           if overall_pct < 90.0 or tia_pct < 90.0:
               sys.stderr.write(
