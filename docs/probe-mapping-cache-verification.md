@@ -71,7 +71,7 @@ Run locally on JDK 21:
 | `org.jacoco.tia.ClassProbeMapBuilder$LongList` | Builder CSR fragment accumulator | 15 | 11 | 73.3% | 3 | 1 |
 | `org.jacoco.tia.ClassProbeMapBuilder$MetadataOutcome` | Prefix metadata outcome record | 4 | 4 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StandardProbeDescriptor` | Probe descriptor record | 1 | 1 | 100.0% | 0 | 0 |
-| `org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor` | Static class visitor and SMAP mapper | 66 | 62 | 93.9% | 4 | 0 |
+| `org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor` | Static class visitor and SMAP mapper | 66 | 60 | 90.9% | 6 | 0 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor$StaticMethodVisitor` | Static method CFG and probe visitor | 85 | 77 | 90.6% | 7 | 1 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StaticInstruction` | Static instruction probe propagation | 36 | 32 | 88.9% | 4 | 0 |
 | `org.jacoco.tia.ClassProbeMapBuilder$StaticInstructionsBuilder` | Static CFG builder | 23 | 22 | 95.7% | 1 | 0 |
@@ -97,9 +97,9 @@ Run locally on JDK 21:
 | `org.jacoco.tia.TiaSafeFilter` | ADR-0012 TIA_SAFE filter adapter | 44 | 41 | 93.2% | 3 | 0 |
 | `org.jacoco.tia.TiaSafeFilter$AdaptedFilterContext` | Filter context adapter | 9 | 9 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.UnavailableReason` | Pure enum | 0 | 0 | N/A | 0 | 0 |
-| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map)** | | **1225** | **1132** | **92.4%** | **72** | **21** |
-| **Total (all PIT targets: runtime/data + reconciliation + cache)** | | **1772** | **1665** | **94.0%** | **85** | **22** |
-| **Subtotal (all new TIA production logic)** | | **1728** | **1621** | **93.8%** | **85** | **22** |
+| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map)** | | **1225** | **1130** | **92.2%** | **74** | **21** |
+| **Total (all PIT targets: runtime/data + reconciliation + selector + cache)** | | **1987** | **1873** | **94.3%** | **92** | **22** |
+| **Subtotal (all new TIA production logic)** | | **1943** | **1829** | **94.1%** | **92** | **22** |
 
 ### Justified Exclusions
 
@@ -108,7 +108,7 @@ Run locally on JDK 21:
    - The only `<excludedMethods>` entries in `org.jacoco.tia.test/pom.xml` remain `RuntimeData.generateArgumentArray` and `RuntimeData.generateAccessCall` (untouched upstream ASM instrumentation emitters covered by `org.jacoco.core.test`).
 2. **Test class exclusions (`<excludedTestClasses>`)**:
    - `org.jacoco.tia.fuzz.*` and `org.jacoco.tia.ProbeMappingInstrumenterIntegrationTest`: Excluded from PIT minions because PIT's built-in `DisableJacocoTransformer` rewrites `org.jacoco.core.instr.Instrumenter.instrument(...)` to a no-op inside PIT minions, which breaks tests that assert on `Instrumenter` output. The `Instrumenter`-dependent cases were separated into `ProbeMappingInstrumenterIntegrationTest` so `ProbeMappingCacheTest` and `EntryProbeMappingTest` execute in PIT minions.
-   - `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest` and `org.jacoco.tia.attribution.AttributionCorpusIntegrationTest`: Subprocess `-javaagent` integration suites rather than in-process unit tests for PIT minions.
+   - `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest`, `org.jacoco.tia.attribution.AttributionCorpusIntegrationTest`, and `org.jacoco.tia.mutation.*`: Subprocess `-javaagent` and bytecode-mutation integration suites rather than in-process unit tests for PIT minions.
 3. **Zero-mutation classes in scope (not excluded from PIT)**:
    - Pure enums: `FilterPolicy`, `UnavailableReason`, `ProbeMappingCodec$FailureKind`, `ProbeMappingDiskStore$LoadStatus`.
    - Pure interfaces: `ProbeMappingResult`, `ProbeMappingCache$StockStandardAnalyzer`.

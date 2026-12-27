@@ -139,9 +139,9 @@ Run locally:
 | `org.jacoco.tia.selector.SelectorProvenance` | New TIA selector/comparator logic (`#53`) | 8 | 8 | 100.0% | 0 | 0 |
 | **Subtotal (`#42` reconciliation + collector)** | | **393** | **383** | **97.5%** | **9** | **1** |
 | **Subtotal (`#53` selector adapter + comparator)** | | **215** | **210** | **97.7%** | **5** | **0** |
-| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map, see [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md))** | | **1225** | **1132** | **92.4%** | **72** | **21** |
-| **Total (all PIT targets)** | | **1987** | **1875** | **94.4%** | **90** | **22** |
-| **Subtotal (all new TIA production logic)** | | **1943** | **1831** | **94.2%** | **90** | **22** |
+| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map, see [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md))** | | **1225** | **1130** | **92.2%** | **74** | **21** |
+| **Total (all PIT targets)** | | **1987** | **1873** | **94.3%** | **92** | **22** |
+| **Subtotal (all new TIA production logic)** | | **1943** | **1829** | **94.1%** | **92** | **22** |
 
 ### Justified Exclusions
 
