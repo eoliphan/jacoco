@@ -109,6 +109,56 @@ public class ProbeMappingCacheBenchmarkTest {
 	}
 
 	@Test
+	public void selective_entry_probes_preserve_standard_parity_and_record_entered_methods_across_hit_densities()
+			throws Exception {
+		final int[] probeHitPercents = new int[] { 5, 25, 75 };
+		for (int p = 0; p < probeHitPercents.length; p++) {
+			final ProbeMappingCacheBenchmark benchmark = new ProbeMappingCacheBenchmark();
+			benchmark.path = RepeatedAnalysisWorkload.CLASSPATH_CORE_CORPUS;
+			benchmark.sessionCount = 5;
+			benchmark.hitClassPercent = 100;
+			benchmark.probeHitPercent = probeHitPercents[p];
+			benchmark.entryProbePolicy = "SELECTIVE";
+			benchmark.setup();
+
+			final List<ClassHitSummary> stockResults = new ArrayList<ClassHitSummary>();
+			benchmark.runStockRepeatedAnalysis(new ICoverageVisitor() {
+				public void visitCoverage(final IClassCoverage coverage) {
+					assertEquals(false, coverage.isNoMatch());
+					stockResults.add(fromStockCoverage(coverage));
+				}
+			});
+
+			final List<ClassHitSummary> warmResults = new ArrayList<ClassHitSummary>();
+			final long[] totalEntered = new long[1];
+			benchmark.runCachedRepeatedAnalysis(benchmark.getWarmCache(),
+					new ProbeMappingCacheBenchmark.ResultConsumer() {
+						public void accept(final int sessionIndex,
+								final int classIndex,
+								final ProbeMappingResult result) {
+							assertTrue("Expected Resolved result",
+									result instanceof ProbeMappingResult.Resolved);
+							final ProbeMappingResult.Resolved resolved = (ProbeMappingResult.Resolved) result;
+							assertTrue("Expected entryEvidenceAvailable=true",
+									resolved.entryEvidenceAvailable());
+							totalEntered[0] += resolved.enteredMethods().size();
+							warmResults.add(fromCachedResult(resolved));
+						}
+					});
+
+			assertEquals(
+					"Standard method/line hits must match stock under SELECTIVE at probeHitPercent="
+							+ probeHitPercents[p],
+					stockResults, warmResults);
+			assertTrue(
+					"Expected positive enteredMethods under SELECTIVE at probeHitPercent="
+							+ probeHitPercents[p],
+					totalEntered[0] > 0L);
+			assertEquals(0L, benchmark.getWarmCache().stats().stockFallbacks());
+		}
+	}
+
+	@Test
 	public void setup_supports_100_and_1000_sessions_across_representative_hit_densities()
 			throws Exception {
 		final int[] sessionCounts = new int[] { 100, 1000 };

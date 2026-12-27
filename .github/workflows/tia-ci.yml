@@ -638,6 +638,8 @@ jobs:
           test -s org.jacoco.benchmarks/target/benchmarks.jar
           for class_file in \
             org.jacoco.benchmarks/target/classes/org/jacoco/agent/rt/internal/BenchmarkAgentFactory.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/EntryProbeInstrumentationBenchmark.class \
+            org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/EntryProbeInstrumentationBenchmarkTest.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheBenchmark.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheConstructionBenchmark.class \
             org.jacoco.benchmarks/target/classes/org/jacoco/tia/benchmark/ProbeMappingCacheMemoryReport.class \
@@ -659,6 +661,7 @@ jobs:
             grep -Fq "major version: 65" <<< "$javap_out"
           done
           for report in \
+            org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.EntryProbeInstrumentationBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.ProbeMappingCacheBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.TiaSpiCollectionBenchmarkTest.xml \
             org.jacoco.benchmarks/target/surefire-reports/TEST-org.jacoco.tia.benchmark.forked.ForkedJvmThroughputBenchmarkTest.xml \

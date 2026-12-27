@@ -711,6 +711,7 @@ public final class ForkedJvmThroughputRunner {
 		public final int unresolvedClasses;
 		public final long totalHitMethods;
 		public final long totalHitLines;
+		public final long totalEnteredMethods;
 		public final long cacheBuilds;
 		public final long cacheHits;
 		public final long cacheStockFallbacks;
@@ -734,10 +735,10 @@ public final class ForkedJvmThroughputRunner {
 				final int testsFailed, final int completeInvocations,
 				final int resolvedClassEvidence, final int unresolvedClasses,
 				final long totalHitMethods, final long totalHitLines,
-				final long cacheBuilds, final long cacheHits,
-				final long cacheStockFallbacks, final long totalExecBytes,
-				final long totalAllocatedBytes, final long gcCount,
-				final long gcTimeMs,
+				final long totalEnteredMethods, final long cacheBuilds,
+				final long cacheHits, final long cacheStockFallbacks,
+				final long totalExecBytes, final long totalAllocatedBytes,
+				final long gcCount, final long gcTimeMs,
 				final Map<String, String> evidenceDigestByTest) {
 			this.forkIndex = forkIndex;
 			this.verifiedAgentSource = verifiedAgentSource;
@@ -761,6 +762,7 @@ public final class ForkedJvmThroughputRunner {
 			this.unresolvedClasses = unresolvedClasses;
 			this.totalHitMethods = totalHitMethods;
 			this.totalHitLines = totalHitLines;
+			this.totalEnteredMethods = totalEnteredMethods;
 			this.cacheBuilds = cacheBuilds;
 			this.cacheHits = cacheHits;
 			this.cacheStockFallbacks = cacheStockFallbacks;
@@ -814,6 +816,7 @@ public final class ForkedJvmThroughputRunner {
 					Integer.parseInt(p.getProperty("unresolvedClasses")),
 					Long.parseLong(p.getProperty("totalHitMethods")),
 					Long.parseLong(p.getProperty("totalHitLines")),
+					Long.parseLong(p.getProperty("totalEnteredMethods", "0")),
 					Long.parseLong(p.getProperty("cacheBuilds")),
 					Long.parseLong(p.getProperty("cacheHits")),
 					Long.parseLong(p.getProperty("cacheStockFallbacks")),
