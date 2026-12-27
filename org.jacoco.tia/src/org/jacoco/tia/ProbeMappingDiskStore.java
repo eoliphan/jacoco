@@ -97,13 +97,8 @@ final class ProbeMappingDiskStore {
 		try {
 			attrsBefore = Files.readAttributes(entryPath,
 					BasicFileAttributes.class);
-		} catch (final NoSuchFileException e) {
-			return LoadResult.miss();
 		} catch (final IOException e) {
-			invalidateIfUnchanged(entryPath, null);
-			return LoadResult
-					.invalid("Unable to read attributes for disk cache entry: "
-							+ e.getMessage());
+			return LoadResult.miss();
 		}
 
 		if (!attrsBefore.isRegularFile()) {

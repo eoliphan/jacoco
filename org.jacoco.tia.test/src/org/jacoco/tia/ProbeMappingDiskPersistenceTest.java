@@ -199,7 +199,6 @@ class ProbeMappingDiskPersistenceTest {
 
 		// Unwritable target (non-empty directory at entry path) causes write()
 		// to return false cleanly without leaking temp files.
-		Files.createDirectory(mapPath.getParent().resolve("tmp-check"));
 		Files.deleteIfExists(mapPath);
 		Files.createDirectory(mapPath);
 		Files.writeString(mapPath.resolve("blocker"), "block");
