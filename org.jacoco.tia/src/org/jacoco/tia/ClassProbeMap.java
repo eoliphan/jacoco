@@ -141,7 +141,7 @@ final class ClassProbeMap {
 		for (final String fragmentClassName : fragmentClassNames) {
 			if (fragmentClassName == null || fragmentClassName.isEmpty()) {
 				throw new IllegalArgumentException(
-						"Blank fragment class name for " + className);
+						"Empty fragment class name for " + className);
 			}
 		}
 		if (probeFragmentClassIndices.length != probeFragmentLines.length
@@ -373,6 +373,9 @@ final class ClassProbeMap {
 				final int fragFirst = fragment.getFirstLine();
 				final int fragLast = fragment.getLastLine();
 				if (fragFirst != ISourceNode.UNKNOWN_LINE) {
+					if (fragFirst < 0) {
+						return null;
+					}
 					for (int line = fragFirst; line <= fragLast; line++) {
 						if (fragment.getLine(line).getInstructionCounter()
 								.getCoveredCount() > 0) {

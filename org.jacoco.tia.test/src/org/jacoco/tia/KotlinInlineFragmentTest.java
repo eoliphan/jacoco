@@ -909,6 +909,12 @@ class KotlinInlineFragmentTest {
 
 		mv.visitTryCatchBlock(tryStart, tryEnd, catchHandler, null);
 
+		final Label lInit = new Label();
+		mv.visitLabel(lInit);
+		mv.visitLineNumber(9, lInit);
+		mv.visitInsn(Opcodes.ICONST_0);
+		mv.visitVarInsn(Opcodes.ISTORE, 1);
+
 		mv.visitLabel(tryStart);
 		mv.visitLineNumber(10, tryStart);
 		mv.visitVarInsn(Opcodes.ILOAD, 0);
@@ -919,32 +925,52 @@ class KotlinInlineFragmentTest {
 		mv.visitInsn(Opcodes.ICONST_1);
 		mv.visitVarInsn(Opcodes.ISTORE, 1);
 		mv.visitLabel(tryEnd);
-		// Normal finally duplicate with inlined line 91 (-> CALLEE_ALPHA:81)
+		// Normal finally duplicate: caller line 20 + inlined line 91
+		// (-> CALLEE_ALPHA:81), matching the exceptional handler so
+		// FinallyFilter merges them.
 		final Label lFin1 = new Label();
 		mv.visitLabel(lFin1);
-		mv.visitLineNumber(91, lFin1);
+		mv.visitLineNumber(20, lFin1);
 		mv.visitIincInsn(1, 1);
+		final Label lFin1Inlined = new Label();
+		mv.visitLabel(lFin1Inlined);
+		mv.visitLineNumber(91, lFin1Inlined);
+		mv.visitIincInsn(1, 2);
 		mv.visitVarInsn(Opcodes.ILOAD, 1);
 		mv.visitInsn(Opcodes.IRETURN);
 
+		final Label elseTryStart = new Label();
+		final Label elseTryEnd = new Label();
+		mv.visitTryCatchBlock(elseTryStart, elseTryEnd, catchHandler, null);
 		mv.visitLabel(elseBranch);
-		mv.visitLineNumber(15, elseBranch);
+		mv.visitLabel(elseTryStart);
+		mv.visitLineNumber(15, elseTryStart);
 		mv.visitInsn(Opcodes.ICONST_0);
 		mv.visitVarInsn(Opcodes.ISTORE, 1);
+		mv.visitLabel(elseTryEnd);
 		final Label lFin2 = new Label();
 		mv.visitLabel(lFin2);
-		mv.visitLineNumber(91, lFin2);
+		mv.visitLineNumber(20, lFin2);
 		mv.visitIincInsn(1, 1);
+		final Label lFin2Inlined = new Label();
+		mv.visitLabel(lFin2Inlined);
+		mv.visitLineNumber(91, lFin2Inlined);
+		mv.visitIincInsn(1, 2);
 		mv.visitVarInsn(Opcodes.ILOAD, 1);
 		mv.visitInsn(Opcodes.IRETURN);
 
-		// Exceptional finally duplicate
+		// Exceptional finally duplicate with matching bytecode for
+		// FinallyFilter
 		mv.visitLabel(catchHandler);
 		mv.visitVarInsn(Opcodes.ASTORE, 2);
 		final Label lFin3 = new Label();
 		mv.visitLabel(lFin3);
-		mv.visitLineNumber(91, lFin3);
-		mv.visitInsn(Opcodes.NOP);
+		mv.visitLineNumber(20, lFin3);
+		mv.visitIincInsn(1, 1);
+		final Label lFin3Inlined = new Label();
+		mv.visitLabel(lFin3Inlined);
+		mv.visitLineNumber(91, lFin3Inlined);
+		mv.visitIincInsn(1, 2);
 		mv.visitVarInsn(Opcodes.ALOAD, 2);
 		mv.visitInsn(Opcodes.ATHROW);
 
