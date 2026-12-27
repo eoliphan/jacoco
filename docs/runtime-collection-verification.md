@@ -2,6 +2,8 @@
 
 This document records the jcstress concurrency cases, outcome classifications, and PIT mutation scope for the runtime collection path (`#44`, parent `#9`), expected-execution evidence reconciliation (`#42`, parent `#9`), and the external selector adapter and mutant-vs-selection comparator (`#53`, parent `#11`).
 
+For the `ProbeMappingCache` property-based verification suites and expanded PIT mutation counts (`#35`, `#36`, parent `#7`), see [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md).
+
 ## jcstress Concurrency Suite
 
 All cases live under `org.jacoco.tia.test/src/org/jacoco/tia/jcstress/` and run on both `x86_64` and `arm64` in the `Heavy Verification` workflow job (`.github/workflows/tia-ci.yml`). Outcomes are published as per-architecture workflow artifacts (`jcstress-outcomes-x86_64` and `jcstress-outcomes-arm64`).
@@ -135,10 +137,11 @@ Run locally:
 | `org.jacoco.tia.selector.SelectionResult` | New TIA selector/comparator logic (`#53`) | 9 | 9 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.SelectorAvailability` | New TIA selector/comparator logic (`#53`) | 7 | 7 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.SelectorProvenance` | New TIA selector/comparator logic (`#53`) | 8 | 8 | 100.0% | 0 | 0 |
-| **Total (all touched runtime/data + TIA)** | | **762** | **743** | **97.5%** | **18** | **1** |
-| **Subtotal (new TIA production logic)** | | **718** | **699** | **97.4%** | **18** | **1** |
 | **Subtotal (`#42` reconciliation + collector)** | | **393** | **383** | **97.5%** | **9** | **1** |
 | **Subtotal (`#53` selector adapter + comparator)** | | **215** | **210** | **97.7%** | **5** | **0** |
+| **Subtotal (`ProbeMappingCache` / codec / disk-store / filter / line-map, see [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md))** | | **1225** | **1132** | **92.4%** | **72** | **21** |
+| **Total (all PIT targets)** | | **1987** | **1875** | **94.4%** | **90** | **22** |
+| **Subtotal (all new TIA production logic)** | | **1943** | **1831** | **94.2%** | **90** | **22** |
 
 ### Justified Exclusions
 
@@ -146,11 +149,12 @@ Run locally:
    - `generateArgumentArray`, `generateAccessCall`: Untouched upstream ASM bytecode-emission helpers used during class instrumentation to call `RuntimeData.equals(Object[])`. They are outside the runtime collection path and are tested by `org.jacoco.core.test/RuntimeDataTest` and `org.jacoco.core.test.validation`.
 2. **PIT `<excludedClasses>` and `<excludedTestClasses>` test and harness infrastructure**:
    - `*Test`, `*Tests`, `*TestCase`, `*Properties`, `org.jacoco.tia.jcstress.*`, `*_jcstress`, `*_jcstress_*`: Test code and generated jcstress harness classes are excluded so PIT mutates production classes only.
-   - `org.jacoco.tia.fuzz.*`, `org.jacoco.tia.ProbeMappingCacheTest`, `org.jacoco.tia.EntryProbeMappingTest`, `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest`, `org.jacoco.tia.attribution.AttributionCorpusIntegrationTest`, `org.jacoco.tia.mutation.*`: Excluded from PIT test minions because PIT's built-in `DisableJacocoTransformer` unconditionally rewrites `org.jacoco.core.instr.Instrumenter.instrument(byte[])` to a no-op, which breaks tests that assert on `Instrumenter` output, and because packaged-agent subprocess and bytecode-mutation integration tests are not unit tests for PIT minions.
+   - `org.jacoco.tia.fuzz.*`, `org.jacoco.tia.ProbeMappingInstrumenterIntegrationTest`, `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest`, `org.jacoco.tia.attribution.AttributionCorpusIntegrationTest`, `org.jacoco.tia.mutation.*`: Excluded from PIT test minions because PIT's built-in `DisableJacocoTransformer` unconditionally rewrites `org.jacoco.core.instr.Instrumenter.instrument(...)` to a no-op, which breaks tests that assert on `Instrumenter` output, and because packaged-agent subprocess and bytecode-mutation integration tests are not in-process minion unit tests. (`ProbeMappingCacheTest` and `EntryProbeMappingTest` run inside PIT minions.)
 3. **Zero-mutation enums, interfaces, and trivial records in scope**:
    - `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`, `org.jacoco.tia.AttributionKind`, `org.jacoco.tia.CompletenessGapReason`, `org.jacoco.tia.JvmLifecycleStatus`, `org.jacoco.tia.selector.ComparisonStatus`, `org.jacoco.tia.selector.MutantClassification`: Pure enumerations with no executable branch logic.
    - `org.jacoco.tia.selector.ExternalSelectorAdapter`: Pure interface with no executable bytecode.
    - `org.jacoco.tia.selector.SelectionRequest`: Pure three-field record whose only constructor checks are `Objects.requireNonNull` calls filtered by PIT's implicit null-check filter.
+   - See [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md) for the zero-mutation enums, interfaces, data-carrier records, and synthetic switch tables in the `ProbeMappingCache` scope.
 4. **Documented equivalent survivors (not excluded from PIT)**:
    - `ProbeScannerJava21#hasHits` line 29 (`ConditionalsBoundaryMutator` `len < 16` -> `len <= 16` and `NegateConditionalsMutator` `len < 16` -> `len >= 16`): Performance dispatch threshold between `hasHitsLoop` and `Arrays.mismatch`; both paths compute the same boolean result for every array length.
    - `ProbeScannerJava21#hasHits` line 32 (`ConditionalsBoundaryMutator` `len <= 4096` -> `len < 4096`): Single-chunk fast path versus chunked loop; for `len == 4096` the chunked loop executes one identical `Arrays.mismatch` call over `[0, 4096)`.

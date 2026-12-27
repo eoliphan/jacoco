@@ -123,6 +123,8 @@ jobs:
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.EvidenceReconcilerTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.EvidenceReconcilerProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeCollectionMutationTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeMappingCacheMutationTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeMappingInstrumenterIntegrationTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectHitsAndResetProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectionOutcomeProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.fuzz.BytecodeVerificationSupportTest.xml \
@@ -130,6 +132,7 @@ jobs:
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.validation.ValidationCorpusVerifierTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.ValidationCorpusDiscoveryTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.CorpusParityProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.corpus.CacheContractProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.selector.MutantSelectionComparatorTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.selector.ExternalProcessSelectorAdapterTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.mutation.MutationSelectionHarnessIntegrationTest.xml; do
@@ -151,7 +154,8 @@ jobs:
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsTest.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/ProbeHitsProperties.class \
             org.jacoco.tia.test/target/classes/org/jacoco/tia/fuzz/InstrumentationFuzzProperties.class \
-            org.jacoco.tia.test/target/classes/org/jacoco/tia/corpus/CorpusParityProperties.class; do
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/corpus/CorpusParityProperties.class \
+            org.jacoco.tia.test/target/classes/org/jacoco/tia/corpus/CacheContractProperties.class; do
             javap_out="$(javap -v "$class_file")"
             grep -Fq "major version: 65" <<< "$javap_out"
           done
@@ -429,6 +433,57 @@ jobs:
           from collections import defaultdict
 
           report_path = sys.argv[1]
+          cache_tia_classes = {
+              "org.jacoco.tia.CacheRuntimeInfo",
+              "org.jacoco.tia.CacheStats",
+              "org.jacoco.tia.ClassProbeMap",
+              "org.jacoco.tia.ClassProbeMap$StockStandardResult",
+              "org.jacoco.tia.ClassProbeMapBuilder",
+              "org.jacoco.tia.ClassProbeMapBuilder$1",
+              "org.jacoco.tia.ClassProbeMapBuilder$BuildOutcome",
+              "org.jacoco.tia.ClassProbeMapBuilder$InstrumentedClassException",
+              "org.jacoco.tia.ClassProbeMapBuilder$IntList",
+              "org.jacoco.tia.ClassProbeMapBuilder$LayoutAnalysis",
+              "org.jacoco.tia.ClassProbeMapBuilder$LayoutMetadata",
+              "org.jacoco.tia.ClassProbeMapBuilder$LongList",
+              "org.jacoco.tia.ClassProbeMapBuilder$MetadataOutcome",
+              "org.jacoco.tia.ClassProbeMapBuilder$StandardProbeDescriptor",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticClassVisitor$StaticMethodVisitor",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticInstruction",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticInstructionsBuilder",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticInstructionsBuilder$Jump",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticMethodCoverageCalculator",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticMethodCoverageCalculator$MethodResult",
+              "org.jacoco.tia.EntryProbePolicy",
+              "org.jacoco.tia.FilterPolicy",
+              "org.jacoco.tia.MethodId",
+              "org.jacoco.tia.ProbeEvidence",
+              "org.jacoco.tia.ProbeLayoutFingerprint",
+              "org.jacoco.tia.ProbeMappingCache",
+              "org.jacoco.tia.ProbeMappingCache$BuildOrFailure",
+              "org.jacoco.tia.ProbeMappingCache$StandardPrefixKey",
+              "org.jacoco.tia.ProbeMappingCache$StandardPrefixScope",
+              "org.jacoco.tia.ProbeMappingCache$StockStandardAnalyzer",
+              "org.jacoco.tia.ProbeMappingCodec",
+              "org.jacoco.tia.ProbeMappingCodec$1",
+              "org.jacoco.tia.ProbeMappingCodec$CodecException",
+              "org.jacoco.tia.ProbeMappingCodec$FailureKind",
+              "org.jacoco.tia.ProbeMappingCodec$IntAccumulator",
+              "org.jacoco.tia.ProbeMappingCodec$Reader",
+              "org.jacoco.tia.ProbeMappingCodec$Writer",
+              "org.jacoco.tia.ProbeMappingDiskStore",
+              "org.jacoco.tia.ProbeMappingDiskStore$LoadResult",
+              "org.jacoco.tia.ProbeMappingDiskStore$LoadStatus",
+              "org.jacoco.tia.ProbeMappingKey",
+              "org.jacoco.tia.ProbeMappingResult",
+              "org.jacoco.tia.ProbeMappingResult$Resolved",
+              "org.jacoco.tia.ProbeMappingResult$Unavailable",
+              "org.jacoco.tia.StandardProbeMapping",
+              "org.jacoco.tia.TiaSafeFilter",
+              "org.jacoco.tia.TiaSafeFilter$AdaptedFilterContext",
+              "org.jacoco.tia.UnavailableReason",
+          }
           allowed_classes = {
               "org.jacoco.tia.ProbeHits",
               "org.jacoco.tia.AttributionKind",
@@ -472,18 +527,37 @@ jobs:
               "org.jacoco.core.runtime.EvidenceCompleteness",
               "org.jacoco.core.runtime.ExecutionDataSnapshot",
               "org.jacoco.core.runtime.UncertaintyScope",
-          }
-          required_mutated_classes = allowed_classes - {
+          } | cache_tia_classes
+          zero_mutation_classes = {
               "org.jacoco.core.runtime.DeliveryOutcome",
               "org.jacoco.core.runtime.EvidenceCompleteness",
               "org.jacoco.tia.AttributionKind",
+              "org.jacoco.tia.CacheStats",
+              "org.jacoco.tia.ClassProbeMap$StockStandardResult",
+              "org.jacoco.tia.ClassProbeMapBuilder$1",
+              "org.jacoco.tia.ClassProbeMapBuilder$InstrumentedClassException",
+              "org.jacoco.tia.ClassProbeMapBuilder$LayoutAnalysis",
+              "org.jacoco.tia.ClassProbeMapBuilder$LayoutMetadata",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticInstructionsBuilder$Jump",
+              "org.jacoco.tia.ClassProbeMapBuilder$StaticMethodCoverageCalculator$MethodResult",
               "org.jacoco.tia.CompletenessGapReason",
+              "org.jacoco.tia.FilterPolicy",
               "org.jacoco.tia.JvmLifecycleStatus",
+              "org.jacoco.tia.MethodId",
+              "org.jacoco.tia.ProbeMappingCache$StandardPrefixKey",
+              "org.jacoco.tia.ProbeMappingCache$StandardPrefixScope",
+              "org.jacoco.tia.ProbeMappingCache$StockStandardAnalyzer",
+              "org.jacoco.tia.ProbeMappingCodec$1",
+              "org.jacoco.tia.ProbeMappingCodec$FailureKind",
+              "org.jacoco.tia.ProbeMappingDiskStore$LoadStatus",
+              "org.jacoco.tia.ProbeMappingResult",
+              "org.jacoco.tia.UnavailableReason",
               "org.jacoco.tia.selector.ComparisonStatus",
               "org.jacoco.tia.selector.ExternalSelectorAdapter",
               "org.jacoco.tia.selector.MutantClassification",
               "org.jacoco.tia.selector.SelectionRequest",
           }
+          required_mutated_classes = allowed_classes - zero_mutation_classes
           new_tia_classes = {
               "org.jacoco.tia.ProbeHits",
               "org.jacoco.tia.AttributionKind",
@@ -524,7 +598,7 @@ jobs:
               "org.jacoco.core.runtime.EvidenceCompleteness",
               "org.jacoco.core.runtime.ExecutionDataSnapshot",
               "org.jacoco.core.runtime.UncertaintyScope",
-          }
+          } | cache_tia_classes
           new_tia_methods = {
               "org.jacoco.core.data.ExecutionData": {"hasHits", "copyAndResetIfHit"},
               "org.jacoco.core.data.ExecutionDataStore": {"collectHitsAndReset"},
@@ -551,6 +625,8 @@ jobs:
           counts = defaultdict(lambda: [0, 0, 0, 0])
           tia_total = 0
           tia_detected = 0
+          cache_total = 0
+          cache_detected = 0
           total = 0
           detected = 0
 
@@ -574,11 +650,16 @@ jobs:
                   if is_detected:
                       tia_detected += 1
 
+              if cls in cache_tia_classes:
+                  cache_total += 1
+                  if is_detected:
+                      cache_detected += 1
+
           mutated_classes = set(counts.keys())
           unrelated = sorted(mutated_classes - allowed_classes)
           if unrelated:
               sys.stderr.write(
-                  "ERROR: PIT report contains mutations outside runtime/data target:\n"
+                  "ERROR: PIT report contains mutations outside configured TIA target:\n"
                   + "\n".join(unrelated)
                   + "\n"
               )
@@ -595,21 +676,24 @@ jobs:
 
           overall_pct = 100.0 * detected / total
           tia_pct = 100.0 * tia_detected / tia_total if tia_total else 0.0
+          cache_pct = 100.0 * cache_detected / cache_total if cache_total else 0.0
 
           print("### PIT mutation testing (x86_64)")
           print(f"- Overall mutation score: `{detected}/{total}` (`{overall_pct:.1f}%`, threshold >= 90%)")
           print(f"- New TIA production logic score: `{tia_detected}/{tia_total}` (`{tia_pct:.1f}%`, threshold >= 90%)")
-          print("- Excluded methods: `RuntimeData.generateArgumentArray`, `RuntimeData.generateAccessCall` (untouched upstream ASM instrumentation emitters covered by `org.jacoco.core.test`)")
+          print(f"- ProbeMappingCache / codec / disk-store / filter / line-map score: `{cache_detected}/{cache_total}` (`{cache_pct:.1f}%`, threshold >= 90%)")
+          print("- Excluded production methods: `RuntimeData.generateArgumentArray`, `RuntimeData.generateAccessCall` (untouched upstream ASM instrumentation emitters covered by `org.jacoco.core.test`; no cache, codec, disk-store, filter, or line-map production methods are excluded)")
+          print("- Excluded test classes: `org.jacoco.tia.fuzz.*`, `org.jacoco.tia.ProbeMappingInstrumenterIntegrationTest`, `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest`, `org.jacoco.tia.attribution.AttributionCorpusIntegrationTest`, `org.jacoco.tia.mutation.*` (PIT's `DisableJacocoTransformer` stubs `Instrumenter.instrument(...)` in PIT minions, and subprocess agent / bytecode-mutation integration suites are not in-process minion unit tests)")
           print("- Mutated classes:")
           for cls in sorted(counts):
               c_tot, c_det, c_surv, c_nocov = counts[cls]
               c_pct = 100.0 * c_det / c_tot
               print(f"  - `{cls}`: {c_det}/{c_tot} ({c_pct:.1f}%, survived={c_surv}, no_coverage={c_nocov})")
-          print("- Zero-mutation enums/interfaces/trivial records in scope: `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`, `org.jacoco.tia.AttributionKind`, `org.jacoco.tia.CompletenessGapReason`, `org.jacoco.tia.JvmLifecycleStatus`, `org.jacoco.tia.selector.ComparisonStatus`, `org.jacoco.tia.selector.ExternalSelectorAdapter`, `org.jacoco.tia.selector.MutantClassification`, `org.jacoco.tia.selector.SelectionRequest`")
+          print("- Zero-mutation enums, interfaces, data-carrier records, and synthetic switch-table classes in scope: " + ", ".join(f"`{c}`" for c in sorted(zero_mutation_classes)))
 
-          if overall_pct < 90.0 or tia_pct < 90.0:
+          if overall_pct < 90.0 or tia_pct < 90.0 or cache_pct < 90.0:
               sys.stderr.write(
-                  f"ERROR: PIT mutation score below 90% (overall={overall_pct:.1f}%, new_tia={tia_pct:.1f}%).\n"
+                  f"ERROR: PIT mutation score below 90% (overall={overall_pct:.1f}%, new_tia={tia_pct:.1f}%, cache={cache_pct:.1f}%).\n"
               )
               sys.exit(1)
           PY

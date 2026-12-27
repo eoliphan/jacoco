@@ -298,9 +298,10 @@
       <id>pitest</id>
       <properties>
         <jacoco.skip>true</jacoco.skip>
-        <targetClasses>org.jacoco.tia.ProbeHits,org.jacoco.tia.AttributionKind,org.jacoco.tia.CompletenessGap,org.jacoco.tia.CompletenessGapReason,org.jacoco.tia.EvidenceAttribution,org.jacoco.tia.EvidenceReconciler,org.jacoco.tia.ExpectedExecution,org.jacoco.tia.JvmLifecycleStatus,org.jacoco.tia.JvmReport,org.jacoco.tia.ReconciledInvocationEvidence,org.jacoco.tia.ReconciledRunEvidence,org.jacoco.tia.ScopeTarget,org.jacoco.tia.ScopedEvidence,org.jacoco.tia.TiaEvidenceCollector,org.jacoco.tia.selector.ChangedTarget,org.jacoco.tia.selector.ComparisonStatus,org.jacoco.tia.selector.CorpusScope,org.jacoco.tia.selector.ExternalProcessSelectorAdapter,org.jacoco.tia.selector.ExternalSelectorAdapter,org.jacoco.tia.selector.ExternalSelectorConfig,org.jacoco.tia.selector.MutantClassification,org.jacoco.tia.selector.MutantComparisonEntry,org.jacoco.tia.selector.MutantDescriptor,org.jacoco.tia.selector.MutantExecutionResult,org.jacoco.tia.selector.MutantSelectionComparator,org.jacoco.tia.selector.MutantSelectionReport,org.jacoco.tia.selector.MutantSelectionReportFormatter,org.jacoco.tia.selector.SelectionMiss,org.jacoco.tia.selector.SelectionRequest,org.jacoco.tia.selector.SelectionResult,org.jacoco.tia.selector.SelectorAvailability,org.jacoco.tia.selector.SelectorProvenance,org.jacoco.core.data.ExecutionData,org.jacoco.core.data.ExecutionDataStore,org.jacoco.core.data.ProbeScanner,org.jacoco.core.data.ProbeScannerJava21,org.jacoco.core.runtime.RuntimeData,org.jacoco.core.runtime.CollectionOutcome,org.jacoco.core.runtime.DeliveryOutcome,org.jacoco.core.runtime.EvidenceCompleteness,org.jacoco.core.runtime.ExecutionDataSnapshot,org.jacoco.core.runtime.UncertaintyScope</targetClasses>
+        <targetClasses>org.jacoco.tia.ProbeHits,org.jacoco.tia.AttributionKind,org.jacoco.tia.CompletenessGap,org.jacoco.tia.CompletenessGapReason,org.jacoco.tia.EvidenceAttribution,org.jacoco.tia.EvidenceReconciler,org.jacoco.tia.ExpectedExecution,org.jacoco.tia.JvmLifecycleStatus,org.jacoco.tia.JvmReport,org.jacoco.tia.ReconciledInvocationEvidence,org.jacoco.tia.ReconciledRunEvidence,org.jacoco.tia.ScopeTarget,org.jacoco.tia.ScopedEvidence,org.jacoco.tia.TiaEvidenceCollector,org.jacoco.tia.selector.ChangedTarget,org.jacoco.tia.selector.ComparisonStatus,org.jacoco.tia.selector.CorpusScope,org.jacoco.tia.selector.ExternalProcessSelectorAdapter,org.jacoco.tia.selector.ExternalSelectorAdapter,org.jacoco.tia.selector.ExternalSelectorConfig,org.jacoco.tia.selector.MutantClassification,org.jacoco.tia.selector.MutantComparisonEntry,org.jacoco.tia.selector.MutantDescriptor,org.jacoco.tia.selector.MutantExecutionResult,org.jacoco.tia.selector.MutantSelectionComparator,org.jacoco.tia.selector.MutantSelectionReport,org.jacoco.tia.selector.MutantSelectionReportFormatter,org.jacoco.tia.selector.SelectionMiss,org.jacoco.tia.selector.SelectionRequest,org.jacoco.tia.selector.SelectionResult,org.jacoco.tia.selector.SelectorAvailability,org.jacoco.tia.selector.SelectorProvenance,org.jacoco.tia.CacheRuntimeInfo,org.jacoco.tia.CacheStats,org.jacoco.tia.ClassProbeMap,org.jacoco.tia.ClassProbeMap$*,org.jacoco.tia.ClassProbeMapBuilder,org.jacoco.tia.ClassProbeMapBuilder$*,org.jacoco.tia.EntryProbePolicy,org.jacoco.tia.FilterPolicy,org.jacoco.tia.MethodId,org.jacoco.tia.ProbeEvidence,org.jacoco.tia.ProbeLayoutFingerprint,org.jacoco.tia.ProbeMappingCache,org.jacoco.tia.ProbeMappingCache$*,org.jacoco.tia.ProbeMappingCodec,org.jacoco.tia.ProbeMappingCodec$*,org.jacoco.tia.ProbeMappingDiskStore,org.jacoco.tia.ProbeMappingDiskStore$*,org.jacoco.tia.ProbeMappingKey,org.jacoco.tia.ProbeMappingResult,org.jacoco.tia.ProbeMappingResult$*,org.jacoco.tia.StandardProbeMapping,org.jacoco.tia.TiaSafeFilter,org.jacoco.tia.TiaSafeFilter$*,org.jacoco.tia.UnavailableReason,org.jacoco.core.data.ExecutionData,org.jacoco.core.data.ExecutionDataStore,org.jacoco.core.data.ProbeScanner,org.jacoco.core.data.ProbeScannerJava21,org.jacoco.core.runtime.RuntimeData,org.jacoco.core.runtime.CollectionOutcome,org.jacoco.core.runtime.DeliveryOutcome,org.jacoco.core.runtime.EvidenceCompleteness,org.jacoco.core.runtime.ExecutionDataSnapshot,org.jacoco.core.runtime.UncertaintyScope</targetClasses>
         <targetTests>org.jacoco.tia.*Test,org.jacoco.tia.*Properties</targetTests>
         <pitest.mutationThreshold>90</pitest.mutationThreshold>
+        <pitest.threads>2</pitest.threads>
       </properties>
       <build>
         <plugins>
@@ -317,6 +318,7 @@
             </dependencies>
             <configuration>
               <crossModule>true</crossModule>
+              <threads>${pitest.threads}</threads>
               <jvmArgs>
                 <param>-Djqwik.database=${project.build.directory}/jqwik-database</param>
                 <param>-Dtia.corpus.root=${project.basedir}/..</param>
@@ -331,11 +333,10 @@
                 <param>*_jcstress</param>
                 <param>*_jcstress_*</param>
               </excludedClasses>
-              <!-- Exclude fuzz tests, ProbeMappingCacheTest, EntryProbeMappingTest, ShadedAgentTiaSpiIntegrationTest, AttributionCorpusIntegrationTest, and org.jacoco.tia.mutation.* from PIT minions: PIT's built-in DisableJacocoTransformer rewrites org.jacoco.core.instr.Instrumenter.instrument(byte[]) to a no-op, and subprocess agent / bytecode-mutation integration tests are not unit tests for PIT minions. -->
+              <!-- Exclude fuzz tests, ProbeMappingInstrumenterIntegrationTest, ShadedAgentTiaSpiIntegrationTest, AttributionCorpusIntegrationTest, and org.jacoco.tia.mutation.* from PIT minions: PIT's built-in DisableJacocoTransformer rewrites org.jacoco.core.instr.Instrumenter.instrument(...) to a no-op, and subprocess agent / bytecode-mutation integration tests are not unit tests for PIT minions. -->
               <excludedTestClasses>
                 <param>org.jacoco.tia.fuzz.*</param>
-                <param>org.jacoco.tia.ProbeMappingCacheTest</param>
-                <param>org.jacoco.tia.EntryProbeMappingTest</param>
+                <param>org.jacoco.tia.ProbeMappingInstrumenterIntegrationTest</param>
                 <param>org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest</param>
                 <param>org.jacoco.tia.attribution.AttributionCorpusIntegrationTest</param>
                 <param>org.jacoco.tia.mutation.*</param>
