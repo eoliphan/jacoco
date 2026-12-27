@@ -13,8 +13,10 @@
 package org.jacoco.tia;
 
 import java.io.IOException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,13 +38,27 @@ public final class ProbeMappingCache {
 				throws IOException;
 	}
 
+	private record StandardPrefixScope(CacheRuntimeInfo runtimeInfo,
+			FilterPolicy filterPolicy, long classId, String className) {
+	}
+
+	private record StandardPrefixKey(CacheRuntimeInfo runtimeInfo,
+			FilterPolicy filterPolicy, long classId, String className,
+			int standardProbeCount, String standardPrefixHex) {
+	}
+
+	private static final HexFormat HEX = HexFormat.of();
+
 	private final CacheRuntimeInfo runtimeInfo;
 	private final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries;
+	private final ConcurrentHashMap<StandardPrefixKey, StandardProbeMapping> standardPrefixes;
+	private final Set<StandardPrefixScope> knownPrefixScopes;
 	private final StockStandardAnalyzer stockAnalyzer;
 	private final AtomicLong hits;
 	private final AtomicLong misses;
 	private final AtomicLong builds;
 	private final AtomicLong stockFallbacks;
+	private final AtomicLong standardPrefixReuses;
 
 	/**
 	 * Creates a new cache stamped with {@link CacheRuntimeInfo#current()}.
@@ -60,6 +76,7 @@ public final class ProbeMappingCache {
 	public ProbeMappingCache(final CacheRuntimeInfo runtimeInfo) {
 		this(Objects.requireNonNull(runtimeInfo,
 				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
+				new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(),
 				ClassProbeMap::analyzeStandardStock);
 	}
 
@@ -67,20 +84,26 @@ public final class ProbeMappingCache {
 			final StockStandardAnalyzer stockAnalyzer) {
 		this(Objects.requireNonNull(runtimeInfo,
 				"runtimeInfo must not be null"), new ConcurrentHashMap<>(),
+				new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet(),
 				Objects.requireNonNull(stockAnalyzer,
 						"stockAnalyzer must not be null"));
 	}
 
 	private ProbeMappingCache(final CacheRuntimeInfo runtimeInfo,
 			final ConcurrentHashMap<ProbeMappingKey, ClassProbeMap> entries,
+			final ConcurrentHashMap<StandardPrefixKey, StandardProbeMapping> standardPrefixes,
+			final Set<StandardPrefixScope> knownPrefixScopes,
 			final StockStandardAnalyzer stockAnalyzer) {
 		this.runtimeInfo = runtimeInfo;
 		this.entries = entries;
+		this.standardPrefixes = standardPrefixes;
+		this.knownPrefixScopes = knownPrefixScopes;
 		this.stockAnalyzer = stockAnalyzer;
 		this.hits = new AtomicLong();
 		this.misses = new AtomicLong();
 		this.builds = new AtomicLong();
 		this.stockFallbacks = new AtomicLong();
+		this.standardPrefixReuses = new AtomicLong();
 	}
 
 	/**
@@ -97,6 +120,7 @@ public final class ProbeMappingCache {
 		Objects.requireNonNull(otherRuntimeInfo,
 				"otherRuntimeInfo must not be null");
 		return new ProbeMappingCache(otherRuntimeInfo, this.entries,
+				this.standardPrefixes, this.knownPrefixScopes,
 				this.stockAnalyzer);
 	}
 
@@ -110,14 +134,14 @@ public final class ProbeMappingCache {
 	}
 
 	/**
-	 * Returns an immutable snapshot of hit, miss, build and stock fallback
-	 * counts for this cache instance.
+	 * Returns an immutable snapshot of hit, miss, build, stock fallback and
+	 * verified standard-prefix reuse counts for this cache instance.
 	 *
 	 * @return cache statistics snapshot
 	 */
 	public CacheStats stats() {
 		return new CacheStats(hits.get(), misses.get(), builds.get(),
-				stockFallbacks.get());
+				stockFallbacks.get(), standardPrefixReuses.get());
 	}
 
 	/**
@@ -131,8 +155,8 @@ public final class ProbeMappingCache {
 	 * @param evidence
 	 *            class-level TIA execution evidence carrying probe hits, entry
 	 *            probe policy and versioned probe layout fingerprint
-	 * @return resolved method, line and Kotlin inline fragment evidence or an
-	 *         explicit unavailable result
+	 * @return resolved method, line, Kotlin inline fragment and method-entry
+	 *         evidence or an explicit unavailable result
 	 */
 	public ProbeMappingResult resolve(final byte[] originalClassBytes,
 			final FilterPolicy filterPolicy, final ProbeEvidence evidence) {
@@ -189,22 +213,14 @@ public final class ProbeMappingCache {
 			// mismatched class bytes (e.g., Java 8/9 header alias or CRC64
 			// collision against an already-cached layout).
 			misses.incrementAndGet();
-			final ClassProbeMapBuilder.BuildOutcome outcome = ClassProbeMapBuilder
-					.build(originalClassBytes, classBytesSha256, actualClassId,
-							runtimeInfo, filterPolicy,
-							evidence.entryProbePolicy());
-			if (!outcome.isSuccess()) {
-				return new ProbeMappingResult.Unavailable(outcome.errorReason(),
-						outcome.errorDetail());
-			}
-			final ClassProbeMap built = outcome.map();
-			final ProbeMappingResult.Unavailable mismatch = validateAgainstEvidence(
-					built.key(), probeHits, evidence.layoutFingerprint());
-			if (mismatch != null) {
-				return mismatch;
+			final BuildOrFailure built = buildValidatedMap(originalClassBytes,
+					classBytesSha256, actualClassId, filterPolicy, evidence,
+					false);
+			if (built.failure() != null) {
+				return built.failure();
 			}
 			builds.incrementAndGet();
-			return built.resolve(originalClassBytes, classBytesSha256,
+			return built.map().resolve(originalClassBytes, classBytesSha256,
 					probeHits, stockAnalyzer, stockFallbacks);
 		}
 
@@ -219,25 +235,16 @@ public final class ProbeMappingCache {
 				return existing;
 			}
 			misses.incrementAndGet();
-			final ClassProbeMapBuilder.BuildOutcome outcome = ClassProbeMapBuilder
-					.build(originalClassBytes, classBytesSha256, actualClassId,
-							runtimeInfo, filterPolicy,
-							evidence.entryProbePolicy());
-			if (!outcome.isSuccess()) {
-				failure.set(new ProbeMappingResult.Unavailable(
-						outcome.errorReason(), outcome.errorDetail()));
-				return existing;
-			}
-			final ClassProbeMap built = outcome.map();
-			final ProbeMappingResult.Unavailable mismatch = validateAgainstEvidence(
-					built.key(), probeHits, evidence.layoutFingerprint());
-			if (mismatch != null) {
-				failure.set(mismatch);
+			final BuildOrFailure built = buildValidatedMap(originalClassBytes,
+					classBytesSha256, actualClassId, filterPolicy, evidence,
+					true);
+			if (built.failure() != null) {
+				failure.set(built.failure());
 				return existing;
 			}
 			builds.incrementAndGet();
-			resolvedMap.set(built);
-			return built;
+			resolvedMap.set(built.map());
+			return built.map();
 		});
 
 		final ProbeMappingResult.Unavailable unavailable = failure.get();
@@ -246,6 +253,93 @@ public final class ProbeMappingCache {
 		}
 		return resolvedMap.get().resolve(originalClassBytes, classBytesSha256,
 				probeHits, stockAnalyzer, stockFallbacks);
+	}
+
+	private BuildOrFailure buildValidatedMap(final byte[] originalClassBytes,
+			final byte[] classBytesSha256, final long actualClassId,
+			final FilterPolicy filterPolicy, final ProbeEvidence evidence,
+			final boolean publishStandardPrefix) {
+		final ProbeHits probeHits = evidence.probeHits();
+		final EntryProbePolicy entryProbePolicy = evidence.entryProbePolicy();
+		final StandardPrefixScope scope = new StandardPrefixScope(runtimeInfo,
+				filterPolicy, actualClassId, probeHits.className());
+
+		if (knownPrefixScopes.contains(scope)) {
+			final ClassProbeMapBuilder.MetadataOutcome metaOutcome = ClassProbeMapBuilder
+					.analyzeMetadata(originalClassBytes, actualClassId,
+							entryProbePolicy);
+			if (!metaOutcome.isSuccess()) {
+				return BuildOrFailure
+						.failure(new ProbeMappingResult.Unavailable(
+								metaOutcome.errorReason(),
+								metaOutcome.errorDetail()));
+			}
+			final ClassProbeMapBuilder.LayoutMetadata meta = metaOutcome
+					.metadata();
+			final ProbeMappingKey actualKey = ProbeMappingKey.of(runtimeInfo,
+					filterPolicy, entryProbePolicy, actualClassId,
+					meta.className(), meta.totalProbeCount(),
+					meta.fingerprint());
+			final ProbeMappingResult.Unavailable mismatch = validateAgainstEvidence(
+					actualKey, probeHits, evidence.layoutFingerprint());
+			if (mismatch != null) {
+				return BuildOrFailure.failure(mismatch);
+			}
+			final StandardPrefixKey prefixKey = new StandardPrefixKey(
+					runtimeInfo, filterPolicy, actualClassId, meta.className(),
+					meta.standardProbeCount(),
+					HEX.formatHex(meta.standardPrefixSha256()));
+			final StandardProbeMapping candidate = standardPrefixes
+					.get(prefixKey);
+			if (candidate != null && candidate.isCompatibleStandardPrefix(
+					classBytesSha256, meta.standardProbeCount(),
+					meta.standardPrefixSha256(), meta.methods(),
+					meta.methodProbeOffsets())) {
+				standardPrefixReuses.incrementAndGet();
+				return BuildOrFailure.success(new ClassProbeMap(actualKey,
+						candidate, meta.tailProbeToMethod()));
+			}
+		}
+
+		final ClassProbeMapBuilder.BuildOutcome outcome = ClassProbeMapBuilder
+				.build(originalClassBytes, classBytesSha256, actualClassId,
+						runtimeInfo, filterPolicy, entryProbePolicy);
+		if (!outcome.isSuccess()) {
+			return BuildOrFailure.failure(new ProbeMappingResult.Unavailable(
+					outcome.errorReason(), outcome.errorDetail()));
+		}
+		final ClassProbeMap built = outcome.map();
+		final ProbeMappingResult.Unavailable mismatch = validateAgainstEvidence(
+				built.key(), probeHits, evidence.layoutFingerprint());
+		if (mismatch != null) {
+			return BuildOrFailure.failure(mismatch);
+		}
+		if (publishStandardPrefix) {
+			final StandardProbeMapping standardMapping = built
+					.standardMapping();
+			final StandardPrefixKey prefixKey = new StandardPrefixKey(
+					runtimeInfo, filterPolicy, actualClassId,
+					built.key().className(),
+					standardMapping.standardProbeCount(),
+					HEX.formatHex(standardMapping.standardPrefixSha256()));
+			standardPrefixes.putIfAbsent(prefixKey, standardMapping);
+			knownPrefixScopes.add(new StandardPrefixScope(runtimeInfo,
+					filterPolicy, actualClassId, built.key().className()));
+		}
+		return BuildOrFailure.success(built);
+	}
+
+	private record BuildOrFailure(ClassProbeMap map,
+			ProbeMappingResult.Unavailable failure) {
+
+		static BuildOrFailure success(final ClassProbeMap map) {
+			return new BuildOrFailure(map, null);
+		}
+
+		static BuildOrFailure failure(
+				final ProbeMappingResult.Unavailable failure) {
+			return new BuildOrFailure(null, failure);
+		}
 	}
 
 	private static ProbeMappingResult.Unavailable validateAgainstEvidence(

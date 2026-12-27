@@ -12,6 +12,7 @@
  *******************************************************************************/
 package org.jacoco.tia;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -61,6 +62,9 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  */
 final class ClassProbeMapBuilder {
 
+	private static final byte[] STANDARD_PREFIX_TAG = "jacoco-tia-standard-prefix"
+			.getBytes(StandardCharsets.UTF_8);
+
 	private ClassProbeMapBuilder() {
 	}
 
@@ -73,6 +77,32 @@ final class ClassProbeMapBuilder {
 	static ProbeLayoutFingerprint computeFingerprint(
 			final byte[] originalClassBytes,
 			final EntryProbePolicy entryProbePolicy) {
+		final LayoutAnalysis layout = analyzeStandaloneLayout(
+				originalClassBytes, entryProbePolicy);
+		return layout.fingerprint;
+	}
+
+	static boolean hasCompatibleStandardPrefix(final byte[] originalClassBytesA,
+			final EntryProbePolicy entryProbePolicyA,
+			final byte[] originalClassBytesB,
+			final EntryProbePolicy entryProbePolicyB) {
+		final LayoutAnalysis layoutA = analyzeStandaloneLayout(
+				originalClassBytesA, entryProbePolicyA);
+		final LayoutAnalysis layoutB = analyzeStandaloneLayout(
+				originalClassBytesB, entryProbePolicyB);
+		return layoutA.classId == layoutB.classId
+				&& layoutA.className.equals(layoutB.className)
+				&& layoutA.classVersion == layoutB.classVersion
+				&& layoutA.standardProbeCount == layoutB.standardProbeCount
+				&& MessageDigest.isEqual(layoutA.standardPrefixSha256,
+						layoutB.standardPrefixSha256)
+				&& Arrays.equals(layoutA.standardDescriptors,
+						layoutB.standardDescriptors);
+	}
+
+	private static LayoutAnalysis analyzeStandaloneLayout(
+			final byte[] originalClassBytes,
+			final EntryProbePolicy entryProbePolicy) {
 		if (originalClassBytes.length < 8) {
 			throw new IllegalArgumentException(
 					"Class bytes are too short to be a valid class file");
@@ -80,15 +110,45 @@ final class ClassProbeMapBuilder {
 		try {
 			final long classId = CRC64.classId(originalClassBytes);
 			final ClassReader reader = safeClassReaderFor(originalClassBytes);
-			final LayoutAnalysis layout = analyzeLayout(reader, classId,
-					FilterPolicy.STANDARD, entryProbePolicy, false);
-			return layout.fingerprint;
+			return analyzeLayout(reader, classId, FilterPolicy.STANDARD,
+					entryProbePolicy, false);
 		} catch (final InstrumentedClassException e) {
 			throw new IllegalArgumentException(e.getMessage(), e);
 		} catch (final RuntimeException | AssertionError e) {
 			throw new IllegalArgumentException(
 					"Unable to parse class bytes: " + e.getMessage(), e);
 		}
+	}
+
+	static MetadataOutcome analyzeMetadata(final byte[] originalClassBytes,
+			final long classId, final EntryProbePolicy entryProbePolicy) {
+		final ClassReader reader;
+		try {
+			reader = safeClassReaderFor(originalClassBytes);
+		} catch (final RuntimeException e) {
+			return MetadataOutcome.failure(
+					UnavailableReason.INVALID_CLASS_BYTES,
+					"Unable to read class bytes: " + e.getMessage());
+		}
+
+		final LayoutAnalysis analysis;
+		try {
+			analysis = analyzeLayout(reader, classId, FilterPolicy.STANDARD,
+					entryProbePolicy, false);
+		} catch (final InstrumentedClassException e) {
+			return MetadataOutcome.failure(
+					UnavailableReason.INSTRUMENTED_CLASS_BYTES, e.getMessage());
+		} catch (final RuntimeException | AssertionError e) {
+			return MetadataOutcome.failure(
+					UnavailableReason.INVALID_CLASS_BYTES,
+					"Unable to analyze class bytes: " + e.getMessage());
+		}
+
+		return MetadataOutcome.success(new LayoutMetadata(analysis.className,
+				analysis.standardProbeCount, analysis.totalProbeCount,
+				analysis.fingerprint, analysis.standardPrefixSha256,
+				analysis.methods, analysis.methodProbeOffsets,
+				analysis.tailProbeToMethod));
 	}
 
 	static BuildOutcome build(final byte[] originalClassBytes,
@@ -118,14 +178,18 @@ final class ClassProbeMapBuilder {
 		final ProbeMappingKey key = ProbeMappingKey.of(runtimeInfo,
 				filterPolicy, entryProbePolicy, classId, analysis.className,
 				analysis.totalProbeCount, analysis.fingerprint);
-		final ClassProbeMap map = new ClassProbeMap(key, classBytesSha256,
-				analysis.skippedByAnalyzer, analysis.standardProbeCount,
-				analysis.methods, analysis.methodProbeOffsets,
-				analysis.filteredMethods, analysis.standardProbeToMethod,
-				analysis.probeLineOffsets, analysis.probeLines,
-				analysis.fragmentClassNames, analysis.probeFragmentOffsets,
+		final StandardProbeMapping standardMapping = new StandardProbeMapping(
+				analysis.className, classBytesSha256,
+				analysis.standardPrefixSha256, analysis.skippedByAnalyzer,
+				analysis.standardProbeCount, analysis.methods,
+				analysis.methodProbeOffsets, analysis.filteredMethods,
+				analysis.standardProbeToMethod, analysis.probeLineOffsets,
+				analysis.probeLines, analysis.fragmentClassNames,
+				analysis.probeFragmentOffsets,
 				analysis.probeFragmentClassIndices, analysis.probeFragmentLines,
-				analysis.tailProbeToMethod, analysis.staticMappingSupported);
+				analysis.staticMappingSupported);
+		final ClassProbeMap map = new ClassProbeMap(key, standardMapping,
+				analysis.tailProbeToMethod);
 		return BuildOutcome.success(map);
 	}
 
@@ -164,6 +228,9 @@ final class ClassProbeMapBuilder {
 				entryProbePolicy, classId, className, visitor.classVersion,
 				standardProbeCount, entryProbeCount, visitor.standardMeanings,
 				visitor.tailMeanings);
+		final byte[] standardPrefixSha256 = computeStandardPrefixDigest(classId,
+				className, visitor.classVersion, standardProbeCount,
+				visitor.standardDescriptors);
 
 		final int methodCount = visitor.methods.size();
 		final MethodId[] methods = visitor.methods
@@ -258,13 +325,14 @@ final class ClassProbeMapBuilder {
 			probeFragmentLines = ClassProbeMap.EMPTY_INTS;
 		}
 
-		return new LayoutAnalysis(className, skippedByAnalyzer,
-				standardProbeCount, standardProbeCount + entryProbeCount,
-				fingerprint, methods, offsets, filtered, standardProbeToMethod,
-				probeLineOffsets, probeLines, fragmentClassNames,
-				probeFragmentOffsets, probeFragmentClassIndices,
-				probeFragmentLines, visitor.tailProbeToMethod,
-				visitor.staticMappingSupported);
+		return new LayoutAnalysis(classId, className, visitor.classVersion,
+				skippedByAnalyzer, standardProbeCount,
+				standardProbeCount + entryProbeCount, fingerprint,
+				standardPrefixSha256, visitor.standardDescriptors, methods,
+				offsets, filtered, standardProbeToMethod, probeLineOffsets,
+				probeLines, fragmentClassNames, probeFragmentOffsets,
+				probeFragmentClassIndices, probeFragmentLines,
+				visitor.tailProbeToMethod, visitor.staticMappingSupported);
 	}
 
 	private static ProbeLayoutFingerprint computeDigest(
@@ -279,6 +347,65 @@ final class ClassProbeMapBuilder {
 				standardMeanings, tailMeanings);
 		return new ProbeLayoutFingerprint(
 				ProbeLayoutFingerprint.CURRENT_VERSION, digest);
+	}
+
+	private static byte[] computeStandardPrefixDigest(final long classId,
+			final String className, final int classVersion,
+			final int standardProbeCount,
+			final StandardProbeDescriptor[] standardDescriptors) {
+		final MessageDigest md = newSha256();
+		updateBytes(md, STANDARD_PREFIX_TAG);
+		updateInt(md, ProbeLayoutFingerprint.CURRENT_VERSION);
+		updateLong(md, classId);
+		updateString(md, className);
+		updateInt(md, classVersion);
+		updateInt(md, standardProbeCount);
+		for (int probeId = 0; probeId < standardProbeCount; probeId++) {
+			final StandardProbeDescriptor d = standardDescriptors[probeId];
+			if (d == null) {
+				throw new IllegalStateException(
+						"Missing standard probe descriptor for probe ID "
+								+ probeId + " in " + className);
+			}
+			updateInt(md, probeId);
+			updateInt(md, d.kind);
+			updateString(md, d.methodName);
+			updateString(md, d.methodDesc);
+			updateInt(md, d.insnIndex);
+			updateInt(md, d.opcode);
+			updateInt(md, d.branch);
+			updateInt(md, d.line);
+		}
+		return md.digest();
+	}
+
+	private static void updateInt(final MessageDigest md, final int value) {
+		md.update((byte) (value >>> 24));
+		md.update((byte) (value >>> 16));
+		md.update((byte) (value >>> 8));
+		md.update((byte) value);
+	}
+
+	private static void updateLong(final MessageDigest md, final long value) {
+		md.update((byte) (value >>> 56));
+		md.update((byte) (value >>> 48));
+		md.update((byte) (value >>> 40));
+		md.update((byte) (value >>> 32));
+		md.update((byte) (value >>> 24));
+		md.update((byte) (value >>> 16));
+		md.update((byte) (value >>> 8));
+		md.update((byte) value);
+	}
+
+	private static void updateBytes(final MessageDigest md,
+			final byte[] bytes) {
+		updateInt(md, bytes.length);
+		md.update(bytes);
+	}
+
+	private static void updateString(final MessageDigest md,
+			final String value) {
+		updateBytes(md, value.getBytes(StandardCharsets.UTF_8));
 	}
 
 	private static ClassReader safeClassReaderFor(final byte[] bytes) {
@@ -315,9 +442,44 @@ final class ClassProbeMapBuilder {
 		}
 	}
 
-	private record LayoutAnalysis(String className, boolean skippedByAnalyzer,
-			int standardProbeCount, int totalProbeCount,
-			ProbeLayoutFingerprint fingerprint, MethodId[] methods,
+	record MetadataOutcome(LayoutMetadata metadata,
+			UnavailableReason errorReason, String errorDetail) {
+
+		static MetadataOutcome success(final LayoutMetadata metadata) {
+			return new MetadataOutcome(metadata, null, null);
+		}
+
+		static MetadataOutcome failure(final UnavailableReason reason,
+				final String detail) {
+			return new MetadataOutcome(null, reason, detail);
+		}
+
+		boolean isSuccess() {
+			return metadata != null;
+		}
+	}
+
+	record LayoutMetadata(String className, int standardProbeCount,
+			int totalProbeCount, ProbeLayoutFingerprint fingerprint,
+			byte[] standardPrefixSha256, MethodId[] methods,
+			int[] methodProbeOffsets, int[] tailProbeToMethod) {
+	}
+
+	private record StandardProbeDescriptor(int kind, String methodName,
+			String methodDesc, int insnIndex, int opcode, int branch,
+			int line) {
+
+		ProbeMeaning toCoreMeaning() {
+			return ProbeMeaning.standard(kind, methodName, methodDesc,
+					insnIndex, opcode, branch, line);
+		}
+	}
+
+	private record LayoutAnalysis(long classId, String className,
+			int classVersion, boolean skippedByAnalyzer, int standardProbeCount,
+			int totalProbeCount, ProbeLayoutFingerprint fingerprint,
+			byte[] standardPrefixSha256,
+			StandardProbeDescriptor[] standardDescriptors, MethodId[] methods,
 			int[] methodProbeOffsets, boolean[] filteredMethods,
 			int[] standardProbeToMethod, int[] probeLineOffsets,
 			int[] probeLines, String[] fragmentClassNames,
@@ -428,6 +590,7 @@ final class ClassProbeMapBuilder {
 		private String sourceDebugExtension;
 		private KotlinSMAP smap;
 
+		private final StandardProbeDescriptor[] standardDescriptors;
 		private final ProbeMeaning[] standardMeanings;
 		private final ProbeMeaning[] tailMeanings;
 		private final int[] standardProbeToMethod;
@@ -453,6 +616,7 @@ final class ClassProbeMapBuilder {
 			this.computeMethodMap = computeMethodMap;
 			this.filter = computeMethodMap ? createFilter(filterPolicy)
 					: Filters.NONE;
+			this.standardDescriptors = new StandardProbeDescriptor[standardProbeCount];
 			this.standardMeanings = new ProbeMeaning[standardProbeCount];
 			this.tailMeanings = new ProbeMeaning[entryProbeCount];
 			this.standardProbeToMethod = new int[standardProbeCount];
@@ -729,6 +893,19 @@ final class ClassProbeMapBuilder {
 				}
 				if (entryProbeId != MethodProbesAdapter.NO_ENTRY_PROBE) {
 					final int tailSlot = entryProbeId - standardProbeCount;
+					if (tailSlot < 0 || tailSlot >= tailProbeToMethod.length) {
+						throw new IllegalStateException("Entry probe ID "
+								+ entryProbeId + " out of tail bounds ["
+								+ standardProbeCount + ", "
+								+ (standardProbeCount
+										+ tailProbeToMethod.length)
+								+ ") in " + className);
+					}
+					if (tailProbeToMethod[tailSlot] != -1) {
+						throw new IllegalStateException(
+								"Duplicate entry probe ID " + entryProbeId
+										+ " in " + className);
+					}
 					tailProbeToMethod[tailSlot] = methodIndex;
 					tailMeanings[tailSlot] = ProbeMeaning.entry(methodName,
 							methodDesc);
@@ -948,12 +1125,25 @@ final class ClassProbeMapBuilder {
 
 			private void recordStandardProbe(final int probeId, final int kind,
 					final int opcode, final int branch) {
+				if (probeId < 0 || probeId >= standardProbeCount) {
+					throw new IllegalStateException("Standard probe ID "
+							+ probeId + " out of bounds [0, "
+							+ standardProbeCount + ") in " + className);
+				}
+				if (standardDescriptors[probeId] != null) {
+					throw new IllegalStateException(
+							"Duplicate standard probe ID " + probeId + " in "
+									+ className);
+				}
 				if (probeId > maxStandardProbeSeen) {
 					maxStandardProbeSeen = probeId;
 				}
-				standardMeanings[probeId] = ProbeMeaning.standard(kind,
-						methodName, methodDesc, builder.currentInsnIndex(),
-						opcode, branch, builder.currentLine());
+				final StandardProbeDescriptor descriptor = new StandardProbeDescriptor(
+						kind, methodName, methodDesc,
+						builder.currentInsnIndex(), opcode, branch,
+						builder.currentLine());
+				standardDescriptors[probeId] = descriptor;
+				standardMeanings[probeId] = descriptor.toCoreMeaning();
 			}
 		}
 	}

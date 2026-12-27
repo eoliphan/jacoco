@@ -307,10 +307,11 @@
                 <param>*_jcstress</param>
                 <param>*_jcstress_*</param>
               </excludedClasses>
-              <!-- Exclude fuzz tests, ProbeMappingCacheTest, and ShadedAgentTiaSpiIntegrationTest from PIT minions: PIT's built-in DisableJacocoTransformer rewrites org.jacoco.core.instr.Instrumenter.instrument(byte[]) to a no-op, which breaks tests that assert on Instrumenter output. -->
+              <!-- Exclude fuzz tests, ProbeMappingCacheTest, EntryProbeMappingTest, and ShadedAgentTiaSpiIntegrationTest from PIT minions: PIT's built-in DisableJacocoTransformer rewrites org.jacoco.core.instr.Instrumenter.instrument(byte[]) to a no-op, which breaks tests that assert on Instrumenter output. -->
               <excludedTestClasses>
                 <param>org.jacoco.tia.fuzz.*</param>
                 <param>org.jacoco.tia.ProbeMappingCacheTest</param>
+                <param>org.jacoco.tia.EntryProbeMappingTest</param>
                 <param>org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest</param>
               </excludedTestClasses>
               <!-- Untouched upstream ASM probe-access emitters on RuntimeData; covered by org.jacoco.core.test. -->
