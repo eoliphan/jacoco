@@ -171,6 +171,101 @@ public final class TiaEvidenceCollector {
 				.quiescent(quiescent).scope(requestScope).testRunId(testRunId)
 				.invocationId(invocationId).attemptId(attemptId).build();
 
+		final ResolvedCollection resolved = executeCollection(agent, request,
+				requestScope, TiaUncertaintyScope.INVOCATION);
+
+		return new AttemptEvidence(testRunId, invocationId, attemptId,
+				attemptNumber, testOutcome, resolved.completeness(),
+				resolved.affectedScope(), resolved.outcome(),
+				resolved.resolvedByClass(), resolved.unresolvedClasses());
+	}
+
+	/**
+	 * Collects and resets live probe hits for shared execution evidence (such
+	 * as container setup or JVM initialization) under
+	 * {@link AttributionKind#SHARED}, kept distinct from unresolved origins
+	 * (ADR-0006, ADR-0008).
+	 *
+	 * @param agent
+	 *            active TIA agent SPI
+	 * @param testRunId
+	 *            enclosing test run identifier
+	 * @param observationId
+	 *            unique observation identifier within the test run
+	 * @param sharedScope
+	 *            container, JVM, or test-run scope target for the shared setup
+	 * @param quiescent
+	 *            {@code true} when a clean quiescent boundary was established
+	 * @return immutable shared-setup scoped evidence
+	 */
+	public ScopedEvidence collectSharedEvidence(final ITiaAgent agent,
+			final String testRunId, final String observationId,
+			final ScopeTarget sharedScope, final boolean quiescent) {
+		Objects.requireNonNull(sharedScope, "sharedScope must not be null");
+		return collectScopedEvidence(agent, testRunId, observationId,
+				EvidenceAttribution.shared(sharedScope), quiescent);
+	}
+
+	/**
+	 * Collects and resets live probe hits for late work or spillover outside an
+	 * isolated test attempt under {@link AttributionKind#UNRESOLVED} (ADR-0006,
+	 * ADR-0008, ADR-0011).
+	 *
+	 * @param agent
+	 *            active TIA agent SPI
+	 * @param testRunId
+	 *            enclosing test run identifier
+	 * @param observationId
+	 *            unique observation identifier within the test run
+	 * @param uncertaintyScope
+	 *            narrowest justified uncertainty scope target
+	 * @param quiescent
+	 *            {@code true} when a clean quiescent boundary was established
+	 * @return immutable unresolved spillover evidence
+	 */
+	public ScopedEvidence collectSpilloverEvidence(final ITiaAgent agent,
+			final String testRunId, final String observationId,
+			final ScopeTarget uncertaintyScope, final boolean quiescent) {
+		Objects.requireNonNull(uncertaintyScope,
+				"uncertaintyScope must not be null");
+		return collectScopedEvidence(agent, testRunId, observationId,
+				EvidenceAttribution.unresolved(uncertaintyScope), quiescent);
+	}
+
+	private ScopedEvidence collectScopedEvidence(final ITiaAgent agent,
+			final String testRunId, final String observationId,
+			final EvidenceAttribution attribution, final boolean quiescent) {
+		Objects.requireNonNull(agent, "agent must not be null");
+		Objects.requireNonNull(testRunId, "testRunId must not be null");
+		Objects.requireNonNull(observationId, "observationId must not be null");
+
+		final TiaUncertaintyScope baseScope = attribution.scope().scope();
+		final TiaUncertaintyScope requestScope = quiescent ? baseScope
+				: baseScope.widenToAtLeast(TiaUncertaintyScope.JVM);
+		final TiaCollectionRequest request = TiaCollectionRequest.builder()
+				.quiescent(quiescent).scope(requestScope).testRunId(testRunId)
+				.build();
+
+		final ResolvedCollection resolved = executeCollection(agent, request,
+				requestScope, baseScope);
+		final TiaCollectionOutcome outcome = resolved.outcome();
+		final String jvmId = normalizeJvmId(outcome.getMetadata().getJvmId());
+		final boolean delivered = outcome.isCollectionSucceeded()
+				&& outcome.isDelivered();
+		final ScopeTarget affectedTarget = resolved.affectedScope() == null
+				? null
+				: toScopeTarget(resolved.affectedScope(), attribution.scope(),
+						jvmId);
+
+		return new ScopedEvidence(testRunId, observationId, jvmId, attribution,
+				delivered, resolved.completeness(), affectedTarget, outcome,
+				resolved.resolvedByClass(), resolved.unresolvedClasses());
+	}
+
+	private ResolvedCollection executeCollection(final ITiaAgent agent,
+			final TiaCollectionRequest request,
+			final TiaUncertaintyScope fallbackScope,
+			final TiaUncertaintyScope unresolvedClassMinScope) {
 		final List<DeliveredClassHits> delivered = new ArrayList<>();
 		final TiaEvidenceMetadata[] startMetadata = new TiaEvidenceMetadata[1];
 
@@ -233,23 +328,42 @@ public final class TiaEvidenceCollector {
 
 		if (!unresolvedClasses.isEmpty()) {
 			completeness = TiaEvidenceCompleteness.INCOMPLETE;
-			affectedScope = affectedScope == null
-					? TiaUncertaintyScope.INVOCATION
-					: affectedScope
-							.widenToAtLeast(TiaUncertaintyScope.INVOCATION);
+			affectedScope = affectedScope == null ? unresolvedClassMinScope
+					: affectedScope.widenToAtLeast(unresolvedClassMinScope);
 		}
 
 		if (completeness != TiaEvidenceCompleteness.COMPLETE
 				&& affectedScope == null) {
-			affectedScope = requestScope;
+			affectedScope = fallbackScope;
 		}
 		if (completeness == TiaEvidenceCompleteness.COMPLETE) {
 			affectedScope = null;
 		}
 
-		return new AttemptEvidence(testRunId, invocationId, attemptId,
-				attemptNumber, testOutcome, completeness, affectedScope,
-				outcome, resolvedByClass, unresolvedClasses);
+		return new ResolvedCollection(outcome, resolvedByClass,
+				unresolvedClasses, completeness, affectedScope);
+	}
+
+	private static ScopeTarget toScopeTarget(final TiaUncertaintyScope scope,
+			final ScopeTarget baseTarget, final String jvmId) {
+		if (scope.ordinal() <= baseTarget.scope().ordinal()) {
+			return baseTarget;
+		}
+		if (scope == TiaUncertaintyScope.JVM && jvmId != null) {
+			return ScopeTarget.jvm(jvmId);
+		}
+		return ScopeTarget.testRun();
+	}
+
+	private static String normalizeJvmId(final String jvmId) {
+		return (jvmId == null || jvmId.isBlank()) ? null : jvmId;
+	}
+
+	private record ResolvedCollection(TiaCollectionOutcome outcome,
+			Map<ClassIdentity, ClassEvidence> resolvedByClass,
+			List<UnresolvedClassEvidence> unresolvedClasses,
+			TiaEvidenceCompleteness completeness,
+			TiaUncertaintyScope affectedScope) {
 	}
 
 	private void resolveDeliveredClass(final DeliveredClassHits entry,
