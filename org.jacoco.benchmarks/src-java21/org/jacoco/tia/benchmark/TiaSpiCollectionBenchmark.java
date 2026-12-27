@@ -74,13 +74,9 @@ public class TiaSpiCollectionBenchmark {
 	@Param("25")
 	public int probeHitPercent;
 
-	private Agent agent;
-
 	private IAgent stockAgent;
 
 	private ITiaAgent tiaAgent;
-
-	private RuntimeData runtimeData;
 
 	private TiaCollectionRequest collectionRequest;
 
@@ -108,11 +104,11 @@ public class TiaSpiCollectionBenchmark {
 					"probeHitPercent must be in [1, 100]: " + probeHitPercent);
 		}
 
-		agent = BenchmarkAgentFactory
+		final Agent agent = BenchmarkAgentFactory
 				.createIsolatedAgent("tia-spi-collection-session", false);
 		stockAgent = agent;
 		tiaAgent = agent.getTiaAgent();
-		runtimeData = agent.getData();
+		final RuntimeData runtimeData = agent.getData();
 		collectionRequest = TiaCollectionRequest.builder().quiescent(true)
 				.scope(TiaUncertaintyScope.INVOCATION)
 				.testRunId("benchmark-run").invocationId("benchmark-invocation")
@@ -156,20 +152,8 @@ public class TiaSpiCollectionBenchmark {
 		}
 	}
 
-	IAgent getStockAgent() {
-		return stockAgent;
-	}
-
 	ITiaAgent getTiaAgent() {
 		return tiaAgent;
-	}
-
-	RuntimeData getRuntimeData() {
-		return runtimeData;
-	}
-
-	TiaCollectionRequest getCollectionRequest() {
-		return collectionRequest;
 	}
 
 	int getMarkedProbesPerHitClass() {

@@ -91,6 +91,7 @@ public final class TiaSpiZeroExecVerification {
 	public static String verifyNoExecCodecOnSpiPath(final int classCount,
 			final int probesPerClass, final int hitClassCount)
 			throws Exception {
+		validateParameters(classCount, probesPerClass, hitClassCount);
 		final BlockingExecCodecClassLoader loader = new BlockingExecCodecClassLoader(
 				TiaSpiZeroExecVerification.class.getClassLoader());
 		final Class<?> spiRunnerClass = loader
@@ -196,6 +197,7 @@ public final class TiaSpiZeroExecVerification {
 		public static int runAndAssert(final int classCount,
 				final int probesPerClass, final int hitClassCount)
 				throws Exception {
+			validateParameters(classCount, probesPerClass, hitClassCount);
 			final Agent agent = BenchmarkAgentFactory
 					.createIsolatedAgent("spi-zero-exec-verify", false);
 			final RuntimeData data = agent.getData();
@@ -300,6 +302,7 @@ public final class TiaSpiZeroExecVerification {
 		public static int triggerStock(final int classCount,
 				final int probesPerClass, final int hitClassCount)
 				throws Exception {
+			validateParameters(classCount, probesPerClass, hitClassCount);
 			final Agent agent = BenchmarkAgentFactory
 					.createIsolatedAgent("stock-negative-control", false);
 			final boolean[][] probes = populate(agent.getData(), classCount,
@@ -312,6 +315,7 @@ public final class TiaSpiZeroExecVerification {
 		public static int runStockAndDecode(final int classCount,
 				final int probesPerClass, final int hitClassCount)
 				throws Exception {
+			validateParameters(classCount, probesPerClass, hitClassCount);
 			final Agent agent = BenchmarkAgentFactory
 					.createIsolatedAgent("stock-exec-verify", false);
 			final boolean[][] probes = populate(agent.getData(), classCount,
@@ -340,6 +344,23 @@ public final class TiaSpiZeroExecVerification {
 			return decoded[0];
 		}
 
+	}
+
+	static void validateParameters(final int classCount,
+			final int probesPerClass, final int hitClassCount) {
+		if (classCount < 0) {
+			throw new IllegalArgumentException(
+					"classCount must be non-negative: " + classCount);
+		}
+		if (probesPerClass <= 0) {
+			throw new IllegalArgumentException(
+					"probesPerClass must be positive: " + probesPerClass);
+		}
+		if (hitClassCount < 0 || hitClassCount > classCount) {
+			throw new IllegalArgumentException(
+					"hitClassCount must be in [0, classCount]: "
+							+ hitClassCount);
+		}
 	}
 
 	static boolean[][] populate(final RuntimeData data, final int classCount,

@@ -78,7 +78,13 @@ public class TiaSpiCollectionBenchmarkTest {
 			assertEquals(expectedHits, stockHits.size());
 			assertEquals("tia-spi-collection-session", stockSessionId[0]);
 
-			// Verify stock reset cleared all live probes.
+			// Verify stock reset cleared all live probes via raw benchmark
+			// method and decoded helper.
+			final byte[] emptyExec = benchmark.stockAgentGetExecutionData();
+			assertTrue("Expected .exec header bytes", emptyExec.length >= 5);
+			assertEquals(0x01, emptyExec[0]);
+			assertEquals((byte) 0xC0, emptyExec[1]);
+			assertEquals((byte) 0xC0, emptyExec[2]);
 			final int stockAfterReset = benchmark
 					.runStockGetExecutionDataAndDecode(
 							new IExecutionDataVisitor() {
@@ -280,6 +286,22 @@ public class TiaSpiCollectionBenchmarkTest {
 		assertSetupFails(10, 32, 11, 25);
 		assertSetupFails(10, 32, 5, 0);
 		assertSetupFails(10, 32, 5, 101);
+		assertZeroExecFails(-1, 32, 0);
+		assertZeroExecFails(10, 0, 0);
+		assertZeroExecFails(10, 32, -1);
+		assertZeroExecFails(10, 32, 11);
+	}
+
+	private static void assertZeroExecFails(final int classCount,
+			final int probesPerClass, final int hitClassCount)
+			throws Exception {
+		try {
+			TiaSpiZeroExecVerification.verifyNoExecCodecOnSpiPath(classCount,
+					probesPerClass, hitClassCount);
+			fail("Expected IllegalArgumentException");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
 	}
 
 	private static void assertSetupFails(final int classCount,
