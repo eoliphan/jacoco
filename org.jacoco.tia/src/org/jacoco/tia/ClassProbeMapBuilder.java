@@ -123,6 +123,8 @@ final class ClassProbeMapBuilder {
 				analysis.methods, analysis.methodProbeOffsets,
 				analysis.filteredMethods, analysis.standardProbeToMethod,
 				analysis.probeLineOffsets, analysis.probeLines,
+				analysis.fragmentClassNames, analysis.probeFragmentOffsets,
+				analysis.probeFragmentClassIndices, analysis.probeFragmentLines,
 				analysis.tailProbeToMethod, analysis.staticMappingSupported);
 		return BuildOutcome.success(map);
 	}
@@ -180,6 +182,10 @@ final class ClassProbeMapBuilder {
 		final int[] standardProbeToMethod;
 		final int[] probeLineOffsets;
 		final int[] probeLines;
+		final String[] fragmentClassNames;
+		final int[] probeFragmentOffsets;
+		final int[] probeFragmentClassIndices;
+		final int[] probeFragmentLines;
 		if (computeMethodMap && visitor.staticMappingSupported) {
 			standardProbeToMethod = visitor.standardProbeToMethod;
 			probeLineOffsets = new int[standardProbeCount + 1];
@@ -187,7 +193,7 @@ final class ClassProbeMapBuilder {
 			int totalLineEntries = 0;
 			for (int p = 0; p < standardProbeCount; p++) {
 				final IntList bucket = visitor.linesByProbe[p];
-				final int[] unique = bucket == null ? new int[0]
+				final int[] unique = bucket == null ? ClassProbeMap.EMPTY_INTS
 						: bucket.toSortedUniqueArray();
 				sortedLines[p] = unique;
 				totalLineEntries += unique.length;
@@ -201,16 +207,63 @@ final class ClassProbeMapBuilder {
 							unique.length);
 				}
 			}
+			if (visitor.fragmentClassNamesList != null
+					&& !visitor.fragmentClassNamesList.isEmpty()) {
+				final int classCount = visitor.fragmentClassNamesList.size();
+				fragmentClassNames = visitor.fragmentClassNamesList
+						.toArray(new String[classCount]);
+				Arrays.sort(fragmentClassNames);
+				final int[] oldToNewClassIdx = new int[classCount];
+				for (int oldIdx = 0; oldIdx < classCount; oldIdx++) {
+					oldToNewClassIdx[oldIdx] = Arrays.binarySearch(
+							fragmentClassNames,
+							visitor.fragmentClassNamesList.get(oldIdx));
+				}
+				probeFragmentOffsets = new int[standardProbeCount + 1];
+				final long[][] sortedFragments = new long[standardProbeCount][];
+				int totalFragmentEntries = 0;
+				for (int p = 0; p < standardProbeCount; p++) {
+					final LongList bucket = visitor.fragmentsByProbe[p];
+					final long[] unique = bucket == null ? new long[0]
+							: bucket.toRemappedSortedUniqueArray(
+									oldToNewClassIdx);
+					sortedFragments[p] = unique;
+					totalFragmentEntries += unique.length;
+					probeFragmentOffsets[p + 1] = totalFragmentEntries;
+				}
+				probeFragmentClassIndices = new int[totalFragmentEntries];
+				probeFragmentLines = new int[totalFragmentEntries];
+				int cursor = 0;
+				for (int p = 0; p < standardProbeCount; p++) {
+					for (final long packed : sortedFragments[p]) {
+						probeFragmentClassIndices[cursor] = unpackClassIdx(
+								packed);
+						probeFragmentLines[cursor] = unpackLine(packed);
+						cursor++;
+					}
+				}
+			} else {
+				fragmentClassNames = ClassProbeMap.EMPTY_STRINGS;
+				probeFragmentOffsets = ClassProbeMap.EMPTY_INTS;
+				probeFragmentClassIndices = ClassProbeMap.EMPTY_INTS;
+				probeFragmentLines = ClassProbeMap.EMPTY_INTS;
+			}
 		} else {
-			standardProbeToMethod = new int[0];
-			probeLineOffsets = new int[0];
-			probeLines = new int[0];
+			standardProbeToMethod = ClassProbeMap.EMPTY_INTS;
+			probeLineOffsets = ClassProbeMap.EMPTY_INTS;
+			probeLines = ClassProbeMap.EMPTY_INTS;
+			fragmentClassNames = ClassProbeMap.EMPTY_STRINGS;
+			probeFragmentOffsets = ClassProbeMap.EMPTY_INTS;
+			probeFragmentClassIndices = ClassProbeMap.EMPTY_INTS;
+			probeFragmentLines = ClassProbeMap.EMPTY_INTS;
 		}
 
 		return new LayoutAnalysis(className, skippedByAnalyzer,
 				standardProbeCount, standardProbeCount + entryProbeCount,
 				fingerprint, methods, offsets, filtered, standardProbeToMethod,
-				probeLineOffsets, probeLines, visitor.tailProbeToMethod,
+				probeLineOffsets, probeLines, fragmentClassNames,
+				probeFragmentOffsets, probeFragmentClassIndices,
+				probeFragmentLines, visitor.tailProbeToMethod,
 				visitor.staticMappingSupported);
 	}
 
@@ -267,8 +320,56 @@ final class ClassProbeMapBuilder {
 			ProbeLayoutFingerprint fingerprint, MethodId[] methods,
 			int[] methodProbeOffsets, boolean[] filteredMethods,
 			int[] standardProbeToMethod, int[] probeLineOffsets,
-			int[] probeLines, int[] tailProbeToMethod,
+			int[] probeLines, String[] fragmentClassNames,
+			int[] probeFragmentOffsets, int[] probeFragmentClassIndices,
+			int[] probeFragmentLines, int[] tailProbeToMethod,
 			boolean staticMappingSupported) {
+	}
+
+	private static long packFragmentEntry(final int classIdx, final int line) {
+		return (((long) classIdx) << 32) | (line & 0xffffffffL);
+	}
+
+	private static int unpackClassIdx(final long packed) {
+		return (int) (packed >>> 32);
+	}
+
+	private static int unpackLine(final long packed) {
+		return (int) packed;
+	}
+
+	private static final class LongList {
+
+		private long[] elements = new long[4];
+		private int size = 0;
+
+		void add(final long value) {
+			if (size == elements.length) {
+				elements = Arrays.copyOf(elements, elements.length * 2);
+			}
+			elements[size++] = value;
+		}
+
+		long[] toRemappedSortedUniqueArray(final int[] oldToNewClassIdx) {
+			if (size == 0) {
+				return new long[0];
+			}
+			final long[] copy = new long[size];
+			for (int i = 0; i < size; i++) {
+				final long packed = elements[i];
+				final int newClassIdx = oldToNewClassIdx[unpackClassIdx(
+						packed)];
+				copy[i] = packFragmentEntry(newClassIdx, unpackLine(packed));
+			}
+			Arrays.sort(copy);
+			int unique = 1;
+			for (int i = 1; i < copy.length; i++) {
+				if (copy[i] != copy[unique - 1]) {
+					copy[unique++] = copy[i];
+				}
+			}
+			return unique == copy.length ? copy : Arrays.copyOf(copy, unique);
+		}
 	}
 
 	private static final class IntList {
@@ -331,6 +432,9 @@ final class ClassProbeMapBuilder {
 		private final ProbeMeaning[] tailMeanings;
 		private final int[] standardProbeToMethod;
 		private final IntList[] linesByProbe;
+		private Map<String, Integer> fragmentClassIndexByName;
+		private List<String> fragmentClassNamesList;
+		private LongList[] fragmentsByProbe;
 		private final int[] tailProbeToMethod;
 
 		private final List<MethodId> methods = new ArrayList<>();
@@ -385,12 +489,23 @@ final class ClassProbeMapBuilder {
 				smap = new KotlinSMAP(getSourceFileName(),
 						sourceDebugExtension);
 				sourceDebugExtension = null;
+				validateSmapMappings(smap);
 				if (hasSameClassNonIdentityMapping(smap, className)) {
 					staticMappingSupported = false;
 				}
 			}
 			classAnnotations.add(desc);
 			return super.visitAnnotation(desc, visible);
+		}
+
+		private static void validateSmapMappings(final KotlinSMAP smap) {
+			for (final KotlinSMAP.Mapping mapping : smap.mappings()) {
+				final String inputClassName = mapping.inputClassName();
+				if (inputClassName == null || inputClassName.isEmpty()) {
+					throw new IllegalStateException(
+							"Kotlin SMAP mapping has missing input class name");
+				}
+			}
 		}
 
 		private static boolean hasSameClassNonIdentityMapping(
@@ -411,6 +526,81 @@ final class ClassProbeMapBuilder {
 				linesByProbe[probeId] = bucket;
 			}
 			bucket.add(line);
+		}
+
+		private int internFragmentClass(final String declaringClassName) {
+			if (fragmentClassIndexByName == null) {
+				fragmentClassIndexByName = new HashMap<>();
+				fragmentClassNamesList = new ArrayList<>();
+				fragmentsByProbe = new LongList[standardProbeCount];
+			}
+			final Integer existing = fragmentClassIndexByName
+					.get(declaringClassName);
+			if (existing != null) {
+				return existing.intValue();
+			}
+			final int index = fragmentClassNamesList.size();
+			fragmentClassNamesList.add(declaringClassName);
+			fragmentClassIndexByName.put(declaringClassName,
+					Integer.valueOf(index));
+			return index;
+		}
+
+		private void addProbeFragment(final int probeId, final long packed) {
+			LongList bucket = fragmentsByProbe[probeId];
+			if (bucket == null) {
+				bucket = new LongList();
+				fragmentsByProbe[probeId] = bucket;
+			}
+			bucket.add(packed);
+		}
+
+		private void recordFragments(
+				final Map<AbstractInsnNode, StaticInstruction> instructions) {
+			if (smap == null || instructions.isEmpty()) {
+				return;
+			}
+			for (final KotlinSMAP.Mapping mapping : smap.mappings()) {
+				final String inputClassName = mapping.inputClassName();
+				if (className.equals(inputClassName) && mapping
+						.inputStartLine() == mapping.outputStartLine()) {
+					continue;
+				}
+				if (mapping.repeatCount() <= 0) {
+					continue;
+				}
+				final int outputStart = mapping.outputStartLine();
+				final long outputEnd = (long) outputStart
+						+ mapping.repeatCount() - 1L;
+				final int inputStart = mapping.inputStartLine();
+				int classIdx = -1;
+				for (final StaticInstruction insn : instructions.values()) {
+					final int line = insn.line;
+					if (line >= outputStart && line <= outputEnd) {
+						final BitSet insnProbes = insn.allProbes();
+						if (!insnProbes.isEmpty()) {
+							final long originalLineLong = (long) inputStart
+									+ (line - outputStart);
+							if (originalLineLong < 0
+									|| originalLineLong > Integer.MAX_VALUE) {
+								throw new IllegalStateException(
+										"Kotlin SMAP mapped line out of range: "
+												+ originalLineLong);
+							}
+							if (classIdx < 0) {
+								classIdx = internFragmentClass(inputClassName);
+							}
+							final long packed = packFragmentEntry(classIdx,
+									(int) originalLineLong);
+							for (int p = insnProbes
+									.nextSetBit(0); p >= 0; p = insnProbes
+											.nextSetBit(p + 1)) {
+								addProbeFragment(p, packed);
+							}
+						}
+					}
+				}
+			}
 		}
 
 		@Override
@@ -549,6 +739,8 @@ final class ClassProbeMapBuilder {
 
 				final Map<AbstractInsnNode, StaticInstruction> instructions = builder
 						.getInstructions();
+				recordFragments(instructions);
+
 				final StaticMethodCoverageCalculator calculator = new StaticMethodCoverageCalculator(
 						instructions);
 				filter.filter(methodNode, StaticClassVisitor.this, calculator);

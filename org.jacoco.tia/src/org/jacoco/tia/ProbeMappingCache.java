@@ -131,8 +131,8 @@ public final class ProbeMappingCache {
 	 * @param evidence
 	 *            class-level TIA execution evidence carrying probe hits, entry
 	 *            probe policy and versioned probe layout fingerprint
-	 * @return resolved method and line evidence or an explicit unavailable
-	 *         result
+	 * @return resolved method, line and Kotlin inline fragment evidence or an
+	 *         explicit unavailable result
 	 */
 	public ProbeMappingResult resolve(final byte[] originalClassBytes,
 			final FilterPolicy filterPolicy, final ProbeEvidence evidence) {

@@ -115,6 +115,18 @@ class ProbeMappingCacheProperties {
 							"PropCaller.kt", 80, 25),
 					true, false),
 			loadBytes(
+					KotlinInlineFragmentTest.generateMultiClassInlineCaller(
+							"org/jacoco/tia/test/PropMultiClassInlineCaller"),
+					true, false),
+			loadBytes(
+					KotlinInlineFragmentTest.generateCrossinlineLambdaClass(
+							"org/jacoco/tia/test/PropCrossinlineLambda"),
+					true, false),
+			loadBytes(KotlinInlineFragmentTest
+					.generateGeneratedKotlinInlineCaller(
+							"org/jacoco/tia/test/PropGeneratedInlineCaller"),
+					true, true),
+			loadBytes(
 					ProbeMappingCacheTest.generateChainingKotlinWhenStringClass(
 							"org/jacoco/tia/test/PropChainingWhenString"),
 					false, false));
@@ -186,6 +198,8 @@ class ProbeMappingCacheProperties {
 				"Method mismatch for " + fixture.className);
 		assertEquals(expected.lines(), resolved.hitLines(),
 				"Line mismatch for " + fixture.className);
+		assertEquals(expected.fragments(), resolved.hitFragments(),
+				"Fragment mismatch for " + fixture.className);
 		assertTrue(resolved.enteredMethods().isEmpty());
 	}
 
@@ -223,6 +237,9 @@ class ProbeMappingCacheProperties {
 						+ fixture.className);
 		assertEquals(expectedStandard.lines(), resolved.hitLines(),
 				"Standard line mismatch under SELECTIVE for "
+						+ fixture.className);
+		assertEquals(expectedStandard.fragments(), resolved.hitFragments(),
+				"Standard fragment mismatch under SELECTIVE for "
 						+ fixture.className);
 
 		final boolean hasTail = fixture.totalSelectiveProbeCount > fixture.stdProbeCount;
@@ -268,6 +285,9 @@ class ProbeMappingCacheProperties {
 		assertEquals(stock.lines(), std.hitLines(),
 				"STANDARD lines drifted after TIA_SAFE lookup for "
 						+ fixture.className);
+		assertEquals(stock.fragments(), std.hitFragments(),
+				"STANDARD fragments drifted after TIA_SAFE lookup for "
+						+ fixture.className);
 
 		if (!fixture.staticSupported) {
 			final ProbeMappingResult.Unavailable unavail = assertInstanceOf(
@@ -280,6 +300,9 @@ class ProbeMappingCacheProperties {
 		final ProbeMappingResult.Resolved tia = assertInstanceOf(
 				ProbeMappingResult.Resolved.class, first);
 		assertEquals(FilterPolicy.TIA_SAFE, tia.identity().filterPolicy());
+		assertEquals(std.hitFragments(), tia.hitFragments(),
+				"Pre-filter Kotlin fragments must be identical across STANDARD and TIA_SAFE for "
+						+ fixture.className);
 		assertTrue(tia.hitMethods().containsAll(std.hitMethods()),
 				"TIA_SAFE methods must be a superset of STANDARD for "
 						+ fixture.className);
