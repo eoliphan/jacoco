@@ -30,6 +30,8 @@ import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
 import org.jacoco.core.data.IExecutionDataVisitor;
 import org.jacoco.core.data.SessionInfoStore;
+import org.jacoco.core.internal.flow.EntryProbePolicy;
+import org.jacoco.core.internal.flow.ProbeLayoutInfo;
 import org.jacoco.core.runtime.CollectionOutcome;
 import org.jacoco.core.runtime.DeliveryOutcome;
 import org.jacoco.core.runtime.EvidenceCompleteness;
@@ -281,6 +283,47 @@ class RuntimeCollectionMutationTest {
 		assertEquals(1, accepted.getContents().size());
 		assertArrayEquals(new boolean[] { false, true },
 				accepted.get(200L).getProbes());
+	}
+
+	@Test
+	void runtime_data_probe_layout_recording_and_conflict_handling() {
+		final RuntimeData data = new RuntimeData();
+		assertNull(data.getProbeLayout(999L));
+		assertThrows(NullPointerException.class,
+				() -> data.recordProbeLayout(null));
+
+		final ProbeLayoutInfo first = new ProbeLayoutInfo(42L,
+				"com/example/LayoutTarget", 3, 0, EntryProbePolicy.NONE, 1,
+				"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+		data.recordProbeLayout(first);
+		assertSame(first, data.getProbeLayout(42L));
+		assertNull(data.getProbeLayout(43L));
+
+		// Identical re-recording preserves the recorded layout.
+		final ProbeLayoutInfo identical = new ProbeLayoutInfo(42L,
+				"com/example/LayoutTarget", 3, 0, EntryProbePolicy.NONE, 1,
+				"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+		data.recordProbeLayout(identical);
+		assertEquals(first, data.getProbeLayout(42L));
+
+		// Independent classId remains unaffected by another class's conflict.
+		final ProbeLayoutInfo other = new ProbeLayoutInfo(43L,
+				"com/example/OtherTarget", 2, 1, EntryProbePolicy.SELECTIVE, 1,
+				"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210");
+		data.recordProbeLayout(other);
+		assertSame(other, data.getProbeLayout(43L));
+
+		// Conflicting layout for the same classId fails closed to null.
+		final ProbeLayoutInfo conflicting = new ProbeLayoutInfo(42L,
+				"com/example/LayoutTarget", 3, 1, EntryProbePolicy.SELECTIVE, 1,
+				"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+		data.recordProbeLayout(conflicting);
+		assertNull(data.getProbeLayout(42L));
+
+		// Subsequent recording cannot clear ambiguity.
+		data.recordProbeLayout(first);
+		assertNull(data.getProbeLayout(42L));
+		assertSame(other, data.getProbeLayout(43L));
 	}
 
 }
