@@ -111,8 +111,9 @@ Run locally:
 
 1. **PIT `<excludedMethods>` on `org.jacoco.core.runtime.RuntimeData`**:
    - `generateArgumentArray`, `generateAccessCall`: Untouched upstream ASM bytecode-emission helpers used during class instrumentation to call `RuntimeData.equals(Object[])`. They are outside the runtime collection path and are tested by `org.jacoco.core.test/RuntimeDataTest` and `org.jacoco.core.test.validation`.
-2. **PIT `<excludedClasses>` test and harness infrastructure**:
+2. **PIT `<excludedClasses>` and `<excludedTestClasses>` test and harness infrastructure**:
    - `*Test`, `*Tests`, `*TestCase`, `*Properties`, `org.jacoco.tia.jcstress.*`, `*_jcstress`, `*_jcstress_*`: Test code and generated jcstress harness classes are excluded so PIT mutates production classes only.
+   - `org.jacoco.tia.fuzz.*`, `org.jacoco.tia.ProbeMappingCacheTest`: Excluded from PIT test minions because PIT's built-in `DisableJacocoTransformer` unconditionally rewrites `org.jacoco.core.instr.Instrumenter.instrument(byte[])` to a no-op, which breaks tests that assert on `Instrumenter` output (neither exercises runtime collection mutations).
 3. **Documented equivalent survivors (4 total, not excluded from PIT)**:
    - `ProbeScannerJava21#hasHits` line 29 (`ConditionalsBoundaryMutator` `len < 16` -> `len <= 16` and `NegateConditionalsMutator` `len < 16` -> `len >= 16`): Performance dispatch threshold between `hasHitsLoop` and `Arrays.mismatch`; both paths compute the same boolean result for every array length.
    - `ProbeScannerJava21#hasHits` line 32 (`ConditionalsBoundaryMutator` `len <= 4096` -> `len < 4096`): Single-chunk fast path versus chunked loop; for `len == 4096` the chunked loop executes one identical `Arrays.mismatch` call over `[0, 4096)`.
