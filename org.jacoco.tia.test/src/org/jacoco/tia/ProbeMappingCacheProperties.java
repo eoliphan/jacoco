@@ -18,8 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.function.IntUnaryOperator;
 
 import org.jacoco.core.analysis.Analyzer;
@@ -316,6 +320,72 @@ class ProbeMappingCacheProperties {
 			assertEquals(std.hitLines(), tia.hitLines(),
 					"Non-generated class lines must match STANDARD for "
 							+ fixture.className);
+		}
+	}
+
+	@Property(tries = 150)
+	void compatible_selective_merge_unions_standard_and_entry_evidence_and_shares_verified_prefix(
+			@ForAll("fixtureIndices") final int fixtureIndex,
+			@ForAll("hitDensityPercent") final int densityA,
+			@ForAll("hitDensityPercent") final int densityB,
+			@ForAll final long seedA, @ForAll final long seedB) {
+		final FixtureData fixture = CORPUS.get(fixtureIndex);
+		assertTrue(ProbeLayoutFingerprint.hasCompatibleStandardPrefix(
+				fixture.classBytes, EntryProbePolicy.NONE, fixture.classBytes,
+				EntryProbePolicy.SELECTIVE));
+
+		final boolean[] probesA = randomProbes(fixture.totalSelectiveProbeCount,
+				densityA, seedA);
+		final boolean[] probesB = randomProbes(fixture.totalSelectiveProbeCount,
+				densityB, seedB);
+		final ProbeEvidence evA = ProbeEvidence.from(
+				new ExecutionData(fixture.classId, fixture.className, probesA),
+				EntryProbePolicy.SELECTIVE, fixture.fpSelective);
+		final ProbeEvidence evB = ProbeEvidence.from(
+				new ExecutionData(fixture.classId, fixture.className, probesB),
+				EntryProbePolicy.SELECTIVE, fixture.fpSelective);
+
+		assertTrue(evA.isLayoutCompatibleWith(evB));
+		final ProbeEvidence merged = evA.merge(evB);
+		assertEquals(merged, evB.merge(evA));
+
+		final ProbeMappingResult.Resolved resA = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, SHARED_CACHE.resolve(
+						fixture.classBytes, FilterPolicy.STANDARD, evA));
+		final ProbeMappingResult.Resolved resB = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, SHARED_CACHE.resolve(
+						fixture.classBytes, FilterPolicy.STANDARD, evB));
+		final ProbeMappingResult.Resolved resMerged = assertInstanceOf(
+				ProbeMappingResult.Resolved.class, SHARED_CACHE.resolve(
+						fixture.classBytes, FilterPolicy.STANDARD, merged));
+
+		final Set<MethodId> expectedEntered = new HashSet<>(
+				resA.enteredMethods());
+		expectedEntered.addAll(resB.enteredMethods());
+		assertEquals(expectedEntered, resMerged.enteredMethods(),
+				"Merged enteredMethods mismatch for " + fixture.className);
+		assertEquals(fixture.totalSelectiveProbeCount > fixture.stdProbeCount,
+				resMerged.entryEvidenceAvailable());
+
+		if (fixture.staticSupported) {
+			final Set<MethodId> expectedMethods = new HashSet<>(
+					resA.hitMethods());
+			expectedMethods.addAll(resB.hitMethods());
+			assertEquals(expectedMethods, resMerged.hitMethods(),
+					"Merged hitMethods mismatch for " + fixture.className);
+
+			final Set<Integer> expectedLines = new HashSet<>(resA.hitLines());
+			expectedLines.addAll(resB.hitLines());
+			assertEquals(expectedLines, resMerged.hitLines(),
+					"Merged hitLines mismatch for " + fixture.className);
+
+			final Map<String, Set<Integer>> expectedFragments = new HashMap<>();
+			resA.hitFragments().forEach(
+					(k, v) -> expectedFragments.put(k, new HashSet<>(v)));
+			resB.hitFragments().forEach((k, v) -> expectedFragments
+					.computeIfAbsent(k, ignored -> new HashSet<>()).addAll(v));
+			assertEquals(expectedFragments, resMerged.hitFragments(),
+					"Merged hitFragments mismatch for " + fixture.className);
 		}
 	}
 

@@ -68,4 +68,43 @@ public record ProbeLayoutFingerprint(int version, String value) {
 				entryProbePolicy);
 	}
 
+	/**
+	 * Independently analyzes both original class definitions under their
+	 * respective entry probe policies and verifies whether their standard probe
+	 * prefixes {@code [0 .. N_std - 1]} have identical class ID, class name,
+	 * classfile version, standard probe count and ordered standard probe
+	 * meanings (ADR-0010, ADR-0014).
+	 *
+	 * @param originalClassBytesA
+	 *            first original uninstrumented class file bytes
+	 * @param entryProbePolicyA
+	 *            entry probe policy for the first layout
+	 * @param originalClassBytesB
+	 *            second original uninstrumented class file bytes
+	 * @param entryProbePolicyB
+	 *            entry probe policy for the second layout
+	 * @return {@code true} if both layouts share a verified identical standard
+	 *         probe prefix
+	 * @throws IllegalArgumentException
+	 *             if either class byte array cannot be parsed or is already
+	 *             instrumented
+	 */
+	public static boolean hasCompatibleStandardPrefix(
+			final byte[] originalClassBytesA,
+			final EntryProbePolicy entryProbePolicyA,
+			final byte[] originalClassBytesB,
+			final EntryProbePolicy entryProbePolicyB) {
+		Objects.requireNonNull(originalClassBytesA,
+				"originalClassBytesA must not be null");
+		Objects.requireNonNull(entryProbePolicyA,
+				"entryProbePolicyA must not be null");
+		Objects.requireNonNull(originalClassBytesB,
+				"originalClassBytesB must not be null");
+		Objects.requireNonNull(entryProbePolicyB,
+				"entryProbePolicyB must not be null");
+		return ClassProbeMapBuilder.hasCompatibleStandardPrefix(
+				originalClassBytesA, entryProbePolicyA, originalClassBytesB,
+				entryProbePolicyB);
+	}
+
 }

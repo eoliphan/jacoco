@@ -13,11 +13,11 @@
 package org.jacoco.tia;
 
 import java.io.IOException;
-import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -32,7 +32,9 @@ import org.jacoco.core.internal.analysis.ClassCoverageImpl;
 import org.jacoco.core.internal.analysis.SourceNodeImpl;
 
 /**
- * Immutable internal probe mapping for a single class layout.
+ * Immutable internal probe mapping for a single class layout, combining a
+ * verified {@link StandardProbeMapping} with its layout-specific tail
+ * method-entry index.
  */
 final class ClassProbeMap {
 
@@ -40,148 +42,53 @@ final class ClassProbeMap {
 	static final int[] EMPTY_INTS = new int[0];
 
 	private final ProbeMappingKey key;
-	private final byte[] classBytesSha256;
-	private final boolean skippedByAnalyzer;
-	private final int standardProbeCount;
-	private final MethodId[] methods;
-	private final int[] methodProbeOffsets;
-	private final boolean[] filteredMethods;
-	private final int[] standardProbeToMethod;
-	// Compressed sparse row (CSR) probe-to-line index, strictly internal:
-	// probe p maps to probeLines[probeLineOffsets[p] .. probeLineOffsets[p+1]).
-	private final int[] probeLineOffsets;
-	private final int[] probeLines;
-	// Compressed sparse row (CSR) pre-filter Kotlin SMAP fragment index,
-	// strictly internal: when fragmentClassNames.length > 0, probe p maps to
-	// (fragmentClassNames[probeFragmentClassIndices[i]], probeFragmentLines[i])
-	// for i in [probeFragmentOffsets[p] .. probeFragmentOffsets[p + 1]).
-	private final String[] fragmentClassNames;
-	private final int[] probeFragmentOffsets;
-	private final int[] probeFragmentClassIndices;
-	private final int[] probeFragmentLines;
+	private final StandardProbeMapping standardMapping;
 	private final int[] tailProbeToMethod;
-	private final boolean staticMappingSupported;
 
-	ClassProbeMap(final ProbeMappingKey key, final byte[] classBytesSha256,
-			final boolean skippedByAnalyzer, final int standardProbeCount,
-			final MethodId[] methods, final int[] methodProbeOffsets,
-			final boolean[] filteredMethods, final int[] standardProbeToMethod,
-			final int[] probeLineOffsets, final int[] probeLines,
-			final String[] fragmentClassNames, final int[] probeFragmentOffsets,
-			final int[] probeFragmentClassIndices,
-			final int[] probeFragmentLines, final int[] tailProbeToMethod,
-			final boolean staticMappingSupported) {
-		if (methodProbeOffsets.length != methods.length + 1
-				|| methodProbeOffsets[methods.length] != standardProbeCount) {
+	ClassProbeMap(final ProbeMappingKey key,
+			final StandardProbeMapping standardMapping,
+			final int[] tailProbeToMethod) {
+		Objects.requireNonNull(key, "key must not be null");
+		Objects.requireNonNull(standardMapping,
+				"standardMapping must not be null");
+		Objects.requireNonNull(tailProbeToMethod,
+				"tailProbeToMethod must not be null");
+		final int standardProbeCount = standardMapping.standardProbeCount();
+		if (key.entryProbePolicy() == EntryProbePolicy.NONE
+				&& tailProbeToMethod.length > 0) {
 			throw new IllegalArgumentException(
-					"Inconsistent methodProbeOffsets for " + key.className());
+					"Standard-only layout must not carry tail probes for "
+							+ key.className());
 		}
-		if (staticMappingSupported) {
-			if (standardProbeToMethod.length != standardProbeCount) {
-				throw new IllegalArgumentException(
-						"Inconsistent standardProbeToMethod length for "
-								+ key.className());
+		if (key.probeCount() != standardProbeCount + tailProbeToMethod.length) {
+			throw new IllegalArgumentException("Inconsistent total probe count "
+					+ key.probeCount() + " != " + standardProbeCount + " + "
+					+ tailProbeToMethod.length + " for " + key.className());
+		}
+		final int methodCount = standardMapping.methodCount();
+		for (int i = 0; i < tailProbeToMethod.length; i++) {
+			final int methodIndex = tailProbeToMethod[i];
+			if (methodIndex < 0 || methodIndex >= methodCount) {
+				throw new IllegalArgumentException("Invalid tail method index "
+						+ methodIndex + " for tail slot " + i + " in "
+						+ key.className());
 			}
-			validateLineIndex(key.className(), standardProbeCount,
-					probeLineOffsets, probeLines);
-			validateFragmentIndex(key.className(), standardProbeCount,
-					fragmentClassNames, probeFragmentOffsets,
-					probeFragmentClassIndices, probeFragmentLines);
 		}
 		this.key = key;
-		this.classBytesSha256 = classBytesSha256;
-		this.skippedByAnalyzer = skippedByAnalyzer;
-		this.standardProbeCount = standardProbeCount;
-		this.methods = methods;
-		this.methodProbeOffsets = methodProbeOffsets;
-		this.filteredMethods = filteredMethods;
-		this.standardProbeToMethod = standardProbeToMethod;
-		this.probeLineOffsets = probeLineOffsets;
-		this.probeLines = probeLines;
-		this.fragmentClassNames = fragmentClassNames;
-		this.probeFragmentOffsets = probeFragmentOffsets;
-		this.probeFragmentClassIndices = probeFragmentClassIndices;
-		this.probeFragmentLines = probeFragmentLines;
+		this.standardMapping = standardMapping;
 		this.tailProbeToMethod = tailProbeToMethod;
-		this.staticMappingSupported = staticMappingSupported;
-	}
-
-	private static void validateLineIndex(final String className,
-			final int standardProbeCount, final int[] probeLineOffsets,
-			final int[] probeLines) {
-		if (probeLineOffsets.length != standardProbeCount + 1
-				|| probeLineOffsets[0] != 0
-				|| probeLineOffsets[standardProbeCount] != probeLines.length) {
-			throw new IllegalArgumentException(
-					"Inconsistent CSR probeLineOffsets for " + className);
-		}
-		for (int i = 0; i < standardProbeCount; i++) {
-			if (probeLineOffsets[i] > probeLineOffsets[i + 1]) {
-				throw new IllegalArgumentException(
-						"Non-monotonic CSR probeLineOffsets for " + className);
-			}
-		}
-	}
-
-	private static void validateFragmentIndex(final String className,
-			final int standardProbeCount, final String[] fragmentClassNames,
-			final int[] probeFragmentOffsets,
-			final int[] probeFragmentClassIndices,
-			final int[] probeFragmentLines) {
-		if (fragmentClassNames.length == 0) {
-			if (probeFragmentOffsets.length != 0
-					|| probeFragmentClassIndices.length != 0
-					|| probeFragmentLines.length != 0) {
-				throw new IllegalArgumentException(
-						"Non-empty CSR fragment arrays with no fragment classes for "
-								+ className);
-			}
-			return;
-		}
-		for (final String fragmentClassName : fragmentClassNames) {
-			if (fragmentClassName == null || fragmentClassName.isEmpty()) {
-				throw new IllegalArgumentException(
-						"Empty fragment class name for " + className);
-			}
-		}
-		if (probeFragmentClassIndices.length != probeFragmentLines.length
-				|| probeFragmentOffsets.length != standardProbeCount + 1
-				|| probeFragmentOffsets[0] != 0
-				|| probeFragmentOffsets[standardProbeCount] != probeFragmentLines.length) {
-			throw new IllegalArgumentException(
-					"Inconsistent CSR probeFragmentOffsets for " + className);
-		}
-		for (int i = 0; i < standardProbeCount; i++) {
-			if (probeFragmentOffsets[i] > probeFragmentOffsets[i + 1]) {
-				throw new IllegalArgumentException(
-						"Non-monotonic CSR probeFragmentOffsets for "
-								+ className);
-			}
-		}
-		for (int i = 0; i < probeFragmentLines.length; i++) {
-			final int classIdx = probeFragmentClassIndices[i];
-			if (classIdx < 0 || classIdx >= fragmentClassNames.length) {
-				throw new IllegalArgumentException(
-						"Out-of-range fragment class index " + classIdx
-								+ " for " + className);
-			}
-			if (probeFragmentLines[i] < 0) {
-				throw new IllegalArgumentException("Negative fragment line "
-						+ probeFragmentLines[i] + " for " + className);
-			}
-		}
 	}
 
 	ProbeMappingKey key() {
 		return key;
 	}
 
-	boolean matchesClassBytesDigest(final byte[] candidateSha256) {
-		return MessageDigest.isEqual(this.classBytesSha256, candidateSha256);
+	StandardProbeMapping standardMapping() {
+		return standardMapping;
 	}
 
-	int totalProbeCount() {
-		return standardProbeCount + tailProbeToMethod.length;
+	boolean matchesClassBytesDigest(final byte[] candidateSha256) {
+		return standardMapping.matchesClassBytesDigest(candidateSha256);
 	}
 
 	ProbeMappingResult resolve(final byte[] originalClassBytes,
@@ -193,10 +100,10 @@ final class ClassProbeMap {
 		final Set<MethodId> hitMethods;
 		final Set<Integer> hitLines;
 		final Map<String, Set<Integer>> hitFragments;
-		if (staticMappingSupported) {
-			hitMethods = resolveStandardMethodsStatic(hitIds);
-			hitLines = resolveStandardLinesStatic(hitIds);
-			hitFragments = resolveFragmentsStatic(hitIds);
+		if (standardMapping.staticMappingSupported()) {
+			hitMethods = standardMapping.resolveStandardMethodsStatic(hitIds);
+			hitLines = standardMapping.resolveStandardLinesStatic(hitIds);
+			hitFragments = standardMapping.resolveFragmentsStatic(hitIds);
 		} else {
 			if (!canSafelyRunStockFallback(originalClassBytes,
 					originalClassBytesSha256)) {
@@ -208,8 +115,10 @@ final class ClassProbeMap {
 			}
 			final StockStandardResult stockResult;
 			try {
-				stockResult = stockAnalyzer.analyze(key, standardProbeCount,
-						skippedByAnalyzer, originalClassBytes, hitIds);
+				stockResult = stockAnalyzer.analyze(key,
+						standardMapping.standardProbeCount(),
+						standardMapping.skippedByAnalyzer(), originalClassBytes,
+						hitIds);
 			} catch (final IOException | RuntimeException | AssertionError e) {
 				return new ProbeMappingResult.Unavailable(
 						UnavailableReason.STOCK_FALLBACK_UNAVAILABLE,
@@ -245,77 +154,17 @@ final class ClassProbeMap {
 				&& matchesClassBytesDigest(originalClassBytesSha256);
 	}
 
-	private Set<MethodId> resolveStandardMethodsStatic(
-			final List<Integer> hitIds) {
-		if (hitIds.isEmpty() || standardProbeCount == 0) {
-			return Set.of();
-		}
-		final Set<MethodId> result = new HashSet<>();
-		for (final int probeId : hitIds) {
-			if (probeId < standardProbeCount) {
-				final int methodIndex = standardProbeToMethod[probeId];
-				if (methodIndex >= 0 && !filteredMethods[methodIndex]
-						&& probeId >= methodProbeOffsets[methodIndex]
-						&& probeId < methodProbeOffsets[methodIndex + 1]) {
-					result.add(methods[methodIndex]);
-				}
-			}
-		}
-		return result;
-	}
-
-	private Set<Integer> resolveStandardLinesStatic(
-			final List<Integer> hitIds) {
-		if (hitIds.isEmpty() || standardProbeCount == 0
-				|| probeLines.length == 0) {
-			return Set.of();
-		}
-		final Set<Integer> result = new HashSet<>();
-		for (final int probeId : hitIds) {
-			if (probeId < standardProbeCount) {
-				final int start = probeLineOffsets[probeId];
-				final int end = probeLineOffsets[probeId + 1];
-				for (int i = start; i < end; i++) {
-					result.add(Integer.valueOf(probeLines[i]));
-				}
-			}
-		}
-		return result;
-	}
-
-	private Map<String, Set<Integer>> resolveFragmentsStatic(
-			final List<Integer> hitIds) {
-		if (fragmentClassNames.length == 0 || hitIds.isEmpty()
-				|| standardProbeCount == 0) {
-			return Map.of();
-		}
-		final Map<String, Set<Integer>> result = new HashMap<>();
-		for (final int probeId : hitIds) {
-			if (probeId < standardProbeCount) {
-				final int start = probeFragmentOffsets[probeId];
-				final int end = probeFragmentOffsets[probeId + 1];
-				for (int i = start; i < end; i++) {
-					final String declaringClass = fragmentClassNames[probeFragmentClassIndices[i]];
-					result.computeIfAbsent(declaringClass, k -> new HashSet<>())
-							.add(Integer.valueOf(probeFragmentLines[i]));
-				}
-			}
-		}
-		return result;
-	}
-
 	private Set<MethodId> resolveTailMethods(final List<Integer> hitIds) {
 		if (hitIds.isEmpty()) {
 			return Set.of();
 		}
+		final int standardProbeCount = standardMapping.standardProbeCount();
 		final Set<MethodId> result = new HashSet<>();
 		for (final int probeId : hitIds) {
 			if (probeId >= standardProbeCount) {
 				final int tailSlot = probeId - standardProbeCount;
-				final int methodIndex = tailProbeToMethod[tailSlot];
-				if (methodIndex >= 0) {
-					result.add(methods[methodIndex]);
-				}
+				result.add(
+						standardMapping.methodAt(tailProbeToMethod[tailSlot]));
 			}
 		}
 		return result;
