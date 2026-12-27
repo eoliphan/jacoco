@@ -88,8 +88,8 @@ class ExternalSelectorCorpusVerificationTest {
 
 		if (report.isSkipped()) {
 			Assumptions.abort(
-					"External selector unavailable — visible skip with no passing selection result: "
-							+ report.statusDetail());
+					"External selector unavailable: visible skip with no passing selection result ("
+							+ report.statusDetail() + ")");
 		}
 
 		assertTrue(report.isPassingSelectionResult(),

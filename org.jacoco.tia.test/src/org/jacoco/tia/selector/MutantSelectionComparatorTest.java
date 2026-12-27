@@ -460,7 +460,7 @@ class MutantSelectionComparatorTest {
 				MutantExecutionResult.survived(survived, REVISION,
 						orderedTests),
 				MutantExecutionResult.invalid(invalid, REVISION,
-						"VerifyError\\bad"),
+						"VerifyError\\bad\u001f"),
 				MutantExecutionResult.demonstratedEquivalent(equiv, REVISION,
 						orderedTests, "Exact 32-bit identity"));
 
@@ -520,7 +520,7 @@ class MutantSelectionComparatorTest {
 		assertTrue(json.contains("},\n    {\n      \"mutantId\": \"m-surv\""));
 		assertTrue(json.contains("\n  ]\n}\n"));
 		assertTrue(json.contains("\\\"seed\\\"\\nline"));
-		assertTrue(json.contains("VerifyError\\\\bad"));
+		assertTrue(json.contains("VerifyError\\\\bad\\u001f"));
 
 		MutantSelectionReportFormatter.writeReports(report, dir);
 		final Path txtFile = dir.resolve("mutation-selection-report.txt");

@@ -122,23 +122,23 @@ Run locally:
 | `org.jacoco.tia.selector.CorpusScope` | New TIA selector/comparator logic (`#53`) | 5 | 5 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.ExternalProcessSelectorAdapter` | New TIA selector/comparator logic (`#53`) | 60 | 56 | 93.3% | 4 | 0 |
 | `org.jacoco.tia.selector.ExternalSelectorAdapter` | New TIA selector boundary interface (`#53`) | 0 | 0 | N/A | 0 | 0 |
-| `org.jacoco.tia.selector.ExternalSelectorConfig` | New TIA selector/comparator logic (`#53`) | 19 | 19 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.selector.ExternalSelectorConfig` | New TIA selector/comparator logic (`#53`) | 20 | 20 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.MutantClassification` | New TIA selector/comparator enum (`#53`) | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.tia.selector.MutantComparisonEntry` | New TIA selector/comparator logic (`#53`) | 2 | 2 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.MutantDescriptor` | New TIA selector/comparator logic (`#53`) | 5 | 5 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.MutantExecutionResult` | New TIA selector/comparator logic (`#53`) | 16 | 16 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.MutantSelectionComparator` | New TIA selector/comparator logic (`#53`) | 16 | 16 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.MutantSelectionReport` | New TIA selector/comparator logic (`#53`) | 17 | 17 | 100.0% | 0 | 0 |
-| `org.jacoco.tia.selector.MutantSelectionReportFormatter` | New TIA selector/comparator logic (`#53`) | 32 | 32 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.selector.MutantSelectionReportFormatter` | New TIA selector/comparator logic (`#53`) | 34 | 33 | 97.1% | 1 | 0 |
 | `org.jacoco.tia.selector.SelectionMiss` | New TIA selector/comparator logic (`#53`) | 3 | 3 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.SelectionRequest` | New TIA selector/comparator record (`#53`) | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.tia.selector.SelectionResult` | New TIA selector/comparator logic (`#53`) | 9 | 9 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.SelectorAvailability` | New TIA selector/comparator logic (`#53`) | 7 | 7 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.selector.SelectorProvenance` | New TIA selector/comparator logic (`#53`) | 8 | 8 | 100.0% | 0 | 0 |
-| **Total (all touched runtime/data + TIA)** | | **759** | **741** | **97.6%** | **17** | **1** |
-| **Subtotal (new TIA production logic)** | | **715** | **697** | **97.5%** | **17** | **1** |
+| **Total (all touched runtime/data + TIA)** | | **762** | **743** | **97.5%** | **18** | **1** |
+| **Subtotal (new TIA production logic)** | | **718** | **699** | **97.4%** | **18** | **1** |
 | **Subtotal (`#42` reconciliation + collector)** | | **393** | **383** | **97.5%** | **9** | **1** |
-| **Subtotal (`#53` selector adapter + comparator)** | | **212** | **208** | **98.1%** | **4** | **0** |
+| **Subtotal (`#53` selector adapter + comparator)** | | **215** | **210** | **97.7%** | **5** | **0** |
 
 ### Justified Exclusions
 

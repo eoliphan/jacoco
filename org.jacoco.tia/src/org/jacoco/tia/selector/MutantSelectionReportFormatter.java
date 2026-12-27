@@ -330,7 +330,11 @@ public final class MutantSelectionReportFormatter {
 				sb.append("\\t");
 				break;
 			default:
-				sb.append(c);
+				if (c < 0x20) {
+					sb.append(String.format("\\u%04x", Integer.valueOf(c)));
+				} else {
+					sb.append(c);
+				}
 				break;
 			}
 		}

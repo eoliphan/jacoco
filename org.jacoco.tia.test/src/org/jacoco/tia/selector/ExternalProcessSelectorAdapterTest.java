@@ -115,6 +115,9 @@ class ExternalProcessSelectorAdapterTest {
 						Map.of(), 1000L));
 		assertThrows(IllegalArgumentException.class,
 				() -> new ExternalSelectorConfig("s", "1.0", List.of("cmd"),
+						Map.of(" ", "v"), 1000L));
+		assertThrows(IllegalArgumentException.class,
+				() -> new ExternalSelectorConfig("s", "1.0", List.of("cmd"),
 						Map.of(), 0L));
 		final Properties badTimeout = new Properties();
 		badTimeout.setProperty("tia.selector.timeoutMillis", "not-a-number");

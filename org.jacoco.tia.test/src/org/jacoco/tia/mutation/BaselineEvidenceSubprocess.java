@@ -210,6 +210,12 @@ public final class BaselineEvidenceSubprocess {
 			}
 			reconciler.recordJvmReport(JvmReport.exitedClean(jvmId));
 			final ReconciledRunEvidence runEvidence = reconciler.reconcile();
+			if (!runEvidence.isComplete()) {
+				throw new AssertionError(
+						"Baseline fixture corpus run was not COMPLETE: "
+								+ runEvidence.runCompleteness() + " gaps="
+								+ runEvidence.completenessGaps());
+			}
 			writeEvidence(runEvidence, outputFile);
 			System.out.println("BASELINE_OK:" + policy.name());
 		}
@@ -357,6 +363,12 @@ public final class BaselineEvidenceSubprocess {
 				runId = parts[1];
 				break;
 			case "INV":
+				if (TiaEvidenceCompleteness.valueOf(
+						parts[4]) != TiaEvidenceCompleteness.COMPLETE) {
+					throw new IllegalStateException(
+							"Expected COMPLETE baseline invocation " + parts[1]
+									+ " but got " + parts[4]);
+				}
 				expectedByInv.put(parts[1],
 						new ExpectedExecution(parts[1], parts[2], parts[3]));
 				direct.put(parts[1], new LinkedHashMap<>());

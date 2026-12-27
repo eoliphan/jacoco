@@ -91,6 +91,10 @@ public record ExternalSelectorConfig(String selectorName, String pinnedVersion,
 					"configuration key must not be null");
 			Objects.requireNonNull(entry.getValue(),
 					"configuration value must not be null");
+			if (entry.getKey().isBlank()) {
+				throw new IllegalArgumentException(
+						"configuration key must not be blank");
+			}
 			sorted.put(entry.getKey(), entry.getValue());
 		}
 		configuration = Collections.unmodifiableMap(sorted);
