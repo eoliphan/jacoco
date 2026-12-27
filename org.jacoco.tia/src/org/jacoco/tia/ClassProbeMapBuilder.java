@@ -12,8 +12,6 @@
  *******************************************************************************/
 package org.jacoco.tia;
 
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -22,7 +20,6 @@ import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +39,8 @@ import org.jacoco.core.internal.flow.IFrame;
 import org.jacoco.core.internal.flow.LabelInfo;
 import org.jacoco.core.internal.flow.MethodProbesAdapter;
 import org.jacoco.core.internal.flow.MethodProbesVisitor;
+import org.jacoco.core.internal.flow.ProbeLayoutFingerprintBuilder;
+import org.jacoco.core.internal.flow.ProbeLayoutFingerprintBuilder.ProbeMeaning;
 import org.jacoco.core.internal.instr.InstrSupport;
 import org.jacoco.core.internal.instr.ProbeCounter;
 import org.objectweb.asm.AnnotationVisitor;
@@ -61,15 +60,6 @@ import org.objectweb.asm.tree.TryCatchBlockNode;
  * {@link ProbeLayoutFingerprint} digests from original class bytecode.
  */
 final class ClassProbeMapBuilder {
-
-	private static final byte[] FINGERPRINT_TAG = "jacoco-tia-probe-layout"
-			.getBytes(StandardCharsets.UTF_8);
-
-	private static final int KIND_UNCONDITIONAL = 1;
-	private static final int KIND_INSN = 2;
-	private static final int KIND_JUMP = 3;
-	private static final int KIND_SWITCH = 4;
-	private static final int KIND_METHOD_ENTRY = 5;
 
 	private ClassProbeMapBuilder() {
 	}
@@ -230,49 +220,12 @@ final class ClassProbeMapBuilder {
 			final int standardProbeCount, final int entryProbeCount,
 			final ProbeMeaning[] standardMeanings,
 			final ProbeMeaning[] tailMeanings) {
-		final MessageDigest md = newSha256();
-		updateBytes(md, FINGERPRINT_TAG);
-		updateInt(md, ProbeLayoutFingerprint.CURRENT_VERSION);
-		updateString(md, entryProbePolicy.name());
-		updateLong(md, classId);
-		updateString(md, className);
-		updateInt(md, classVersion);
-		updateInt(md, standardProbeCount);
-		updateInt(md, entryProbeCount);
-
-		for (int probeId = 0; probeId < standardProbeCount; probeId++) {
-			final ProbeMeaning m = standardMeanings[probeId];
-			if (m == null) {
-				throw new IllegalStateException(
-						"Missing standard probe meaning for probe ID " + probeId
-								+ " in " + className);
-			}
-			updateInt(md, probeId);
-			updateInt(md, m.kind);
-			updateString(md, m.methodName);
-			updateString(md, m.methodDesc);
-			updateInt(md, m.insnIndex);
-			updateInt(md, m.opcode);
-			updateInt(md, m.branch);
-			updateInt(md, m.line);
-		}
-
-		for (int i = 0; i < entryProbeCount; i++) {
-			final ProbeMeaning m = tailMeanings[i];
-			if (m == null) {
-				throw new IllegalStateException(
-						"Missing method-entry probe meaning for tail slot " + i
-								+ " in " + className);
-			}
-			updateInt(md, standardProbeCount + i);
-			updateInt(md, m.kind);
-			updateString(md, m.methodName);
-			updateString(md, m.methodDesc);
-		}
-
+		final String digest = ProbeLayoutFingerprintBuilder.computeDigest(
+				entryProbePolicy.toCorePolicy(), classId, className,
+				classVersion, standardProbeCount, entryProbeCount,
+				standardMeanings, tailMeanings);
 		return new ProbeLayoutFingerprint(
-				ProbeLayoutFingerprint.CURRENT_VERSION,
-				HexFormat.of().formatHex(md.digest()));
+				ProbeLayoutFingerprint.CURRENT_VERSION, digest);
 	}
 
 	private static ClassReader safeClassReaderFor(final byte[] bytes) {
@@ -290,25 +243,6 @@ final class ClassProbeMapBuilder {
 		} catch (final NoSuchAlgorithmException e) {
 			throw new AssertionError("SHA-256 must be available", e);
 		}
-	}
-
-	private static void updateInt(final MessageDigest md, final int value) {
-		md.update(ByteBuffer.allocate(4).putInt(value).array());
-	}
-
-	private static void updateLong(final MessageDigest md, final long value) {
-		md.update(ByteBuffer.allocate(8).putLong(value).array());
-	}
-
-	private static void updateBytes(final MessageDigest md,
-			final byte[] bytes) {
-		updateInt(md, bytes.length);
-		md.update(bytes);
-	}
-
-	private static void updateString(final MessageDigest md,
-			final String value) {
-		updateBytes(md, value.getBytes(StandardCharsets.UTF_8));
 	}
 
 	record BuildOutcome(ClassProbeMap map, UnavailableReason errorReason,
@@ -362,23 +296,6 @@ final class ClassProbeMapBuilder {
 				}
 			}
 			return unique == copy.length ? copy : Arrays.copyOf(copy, unique);
-		}
-	}
-
-	private record ProbeMeaning(int kind, String methodName, String methodDesc,
-			int insnIndex, int opcode, int branch, int line) {
-
-		static ProbeMeaning standard(final int kind, final String methodName,
-				final String methodDesc, final int insnIndex, final int opcode,
-				final int branch, final int line) {
-			return new ProbeMeaning(kind, methodName, methodDesc, insnIndex,
-					opcode, branch, line);
-		}
-
-		static ProbeMeaning entry(final String methodName,
-				final String methodDesc) {
-			return new ProbeMeaning(KIND_METHOD_ENTRY, methodName, methodDesc,
-					-1, -1, -1, -1);
 		}
 	}
 
@@ -769,7 +686,8 @@ final class ClassProbeMapBuilder {
 
 			@Override
 			public void visitProbe(final int probeId) {
-				recordStandardProbe(probeId, KIND_UNCONDITIONAL,
+				recordStandardProbe(probeId,
+						ProbeLayoutFingerprintBuilder.KIND_UNCONDITIONAL,
 						builder.currentOpcode(), 0);
 				builder.addProbe(probeId, 0);
 				builder.noSuccessor();
@@ -779,7 +697,8 @@ final class ClassProbeMapBuilder {
 			public void visitJumpInsnWithProbe(final int opcode,
 					final Label label, final int probeId, final IFrame frame) {
 				builder.addInstruction(currentNode);
-				recordStandardProbe(probeId, KIND_JUMP, opcode, 1);
+				recordStandardProbe(probeId,
+						ProbeLayoutFingerprintBuilder.KIND_JUMP, opcode, 1);
 				builder.addProbe(probeId, 1);
 			}
 
@@ -787,7 +706,8 @@ final class ClassProbeMapBuilder {
 			public void visitInsnWithProbe(final int opcode,
 					final int probeId) {
 				builder.addInstruction(currentNode);
-				recordStandardProbe(probeId, KIND_INSN, opcode, 0);
+				recordStandardProbe(probeId,
+						ProbeLayoutFingerprintBuilder.KIND_INSN, opcode, 0);
 				builder.addProbe(probeId, 0);
 			}
 
@@ -825,7 +745,8 @@ final class ClassProbeMapBuilder {
 					if (id == LabelInfo.NO_PROBE) {
 						builder.addJump(label, branch);
 					} else {
-						recordStandardProbe(id, KIND_SWITCH,
+						recordStandardProbe(id,
+								ProbeLayoutFingerprintBuilder.KIND_SWITCH,
 								currentNode.getOpcode(), branch);
 						builder.addProbe(id, branch);
 					}

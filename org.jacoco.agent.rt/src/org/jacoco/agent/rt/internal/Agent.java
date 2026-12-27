@@ -18,6 +18,7 @@ import java.net.InetAddress;
 import java.util.concurrent.Callable;
 
 import org.jacoco.agent.rt.IAgent;
+import org.jacoco.agent.rt.ITiaAgent;
 import org.jacoco.agent.rt.internal.output.FileOutput;
 import org.jacoco.agent.rt.internal.output.IAgentOutput;
 import org.jacoco.agent.rt.internal.output.NoneOutput;
@@ -79,11 +80,22 @@ public class Agent implements IAgent {
 		return singleton;
 	}
 
+	/**
+	 * Returns whether the global agent instance has been started.
+	 *
+	 * @return <code>true</code> if an agent instance is active
+	 */
+	public static synchronized boolean isStarted() {
+		return singleton != null;
+	}
+
 	private final AgentOptions options;
 
 	private final IExceptionLogger logger;
 
 	private final RuntimeData data;
+
+	private final TiaAgent tiaAgent;
 
 	private IAgentOutput output;
 
@@ -101,6 +113,7 @@ public class Agent implements IAgent {
 		this.options = options;
 		this.logger = logger;
 		this.data = new RuntimeData();
+		this.tiaAgent = new TiaAgent(this.data, options);
 	}
 
 	/**
@@ -110,6 +123,15 @@ public class Agent implements IAgent {
 	 */
 	public RuntimeData getData() {
 		return data;
+	}
+
+	/**
+	 * Returns the unshaded TIA SPI handle backed by this agent.
+	 *
+	 * @return TIA agent SPI handle
+	 */
+	public ITiaAgent getTiaAgent() {
+		return tiaAgent;
 	}
 
 	/**

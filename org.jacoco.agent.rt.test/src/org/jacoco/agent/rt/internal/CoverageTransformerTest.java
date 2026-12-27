@@ -29,8 +29,12 @@ import java.security.cert.Certificate;
 
 import org.jacoco.core.JaCoCo;
 import org.jacoco.core.internal.InputStreams;
+import org.jacoco.core.internal.data.CRC64;
+import org.jacoco.core.internal.flow.EntryProbePolicy;
+import org.jacoco.core.internal.flow.ProbeLayoutInfo;
 import org.jacoco.core.runtime.AbstractRuntime;
 import org.jacoco.core.runtime.AgentOptions;
+import org.jacoco.core.runtime.RuntimeData;
 import org.jacoco.core.test.validation.JavaVersion;
 import org.junit.After;
 import org.junit.Before;
@@ -71,6 +75,10 @@ public class CoverageTransformerTest {
 		CoverageTransformer t = createTransformer();
 		assertFalse(t.filter(classLoader,
 				"org/jacoco/agent/rt/internal/somepkg/SomeClass",
+				protectionDomain));
+		assertFalse(t.filter(classLoader, "org/jacoco/agent/rt/TiaRT",
+				CoverageTransformer.class.getProtectionDomain()));
+		assertTrue(t.filter(classLoader, "org/jacoco/agent/rt/TiaRT",
 				protectionDomain));
 	}
 
@@ -298,6 +306,44 @@ public class CoverageTransformerTest {
 				vmName, null, protectionDomain, classData);
 		assertNotNull(enabledResult);
 		assertTrue(runtime.lastProbeCount > standardProbeCount);
+	}
+
+	@Test
+	public void testTransformRecordsProbeLayoutInRuntimeData()
+			throws Exception {
+		final Class<?> target = JaCoCo.class;
+		final byte[] classData = getClassData(target);
+		final long classId = CRC64.classId(classData);
+		final String vmName = target.getName().replace('.', '/');
+
+		final RuntimeData noneData = new RuntimeData();
+		options.setEntryProbes(false);
+		final CoverageTransformer noneTransformer = new CoverageTransformer(
+				runtime, options, recorder, noneData);
+		assertNotNull(noneTransformer.transform(classLoader, vmName, null,
+				protectionDomain, classData));
+		final ProbeLayoutInfo noneLayout = noneData.getProbeLayout(classId);
+		assertNotNull(noneLayout);
+		assertEquals(EntryProbePolicy.NONE, noneLayout.getEntryProbePolicy());
+		assertEquals(runtime.lastProbeCount, noneLayout.getTotalProbeCount());
+		assertEquals(1, noneLayout.getFingerprintVersion());
+		assertEquals(64, noneLayout.getFingerprint().length());
+
+		final RuntimeData selectiveData = new RuntimeData();
+		options.setEntryProbes(true);
+		final CoverageTransformer selectiveTransformer = new CoverageTransformer(
+				runtime, options, recorder, selectiveData);
+		assertNotNull(selectiveTransformer.transform(classLoader, vmName, null,
+				protectionDomain, classData));
+		final ProbeLayoutInfo selectiveLayout = selectiveData
+				.getProbeLayout(classId);
+		assertNotNull(selectiveLayout);
+		assertEquals(EntryProbePolicy.SELECTIVE,
+				selectiveLayout.getEntryProbePolicy());
+		assertEquals(runtime.lastProbeCount,
+				selectiveLayout.getTotalProbeCount());
+		assertFalse(noneLayout.getFingerprint()
+				.equals(selectiveLayout.getFingerprint()));
 	}
 
 	private CoverageTransformer createTransformer() {

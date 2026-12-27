@@ -18,12 +18,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
 import org.jacoco.core.data.IExecutionDataVisitor;
 import org.jacoco.core.data.ISessionInfoVisitor;
 import org.jacoco.core.data.SessionInfo;
+import org.jacoco.core.internal.flow.EntryProbePolicy;
+import org.jacoco.core.internal.flow.ProbeLayoutInfo;
 import org.jacoco.core.internal.instr.InstrSupport;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -34,10 +37,16 @@ import org.objectweb.asm.Opcodes;
  */
 public class RuntimeData {
 
+	private static final ProbeLayoutInfo AMBIGUOUS_LAYOUT = new ProbeLayoutInfo(
+			0L, "", 0, 0, EntryProbePolicy.NONE,
+			ProbeLayoutInfo.CURRENT_FINGERPRINT_VERSION, "");
+
 	/** store for execution data */
 	protected final ExecutionDataStore store;
 
 	private final Map<Long, ExecutionDataSnapshot> pendingSnapshots = new ConcurrentHashMap<Long, ExecutionDataSnapshot>();
+
+	private final ConcurrentMap<Long, ProbeLayoutInfo> probeLayouts = new ConcurrentHashMap<Long, ProbeLayoutInfo>();
 
 	private long startTimeStamp;
 
@@ -392,6 +401,40 @@ public class RuntimeData {
 					"Snapshot is not pending: " + snapshotId);
 		}
 		return snapshot;
+	}
+
+	/**
+	 * Records probe layout provenance computed while instrumenting a class. If
+	 * a conflicting layout is recorded for the same class identifier, the
+	 * identifier is marked ambiguous so {@link #getProbeLayout(long)} returns
+	 * <code>null</code> rather than mismatched provenance.
+	 *
+	 * @param layout
+	 *            computed probe layout metadata
+	 */
+	public final void recordProbeLayout(final ProbeLayoutInfo layout) {
+		if (layout == null) {
+			throw new NullPointerException("layout");
+		}
+		final Long key = Long.valueOf(layout.getClassId());
+		final ProbeLayoutInfo existing = probeLayouts.putIfAbsent(key, layout);
+		if (existing != null && existing != AMBIGUOUS_LAYOUT
+				&& !existing.equals(layout)) {
+			probeLayouts.put(key, AMBIGUOUS_LAYOUT);
+		}
+	}
+
+	/**
+	 * Returns the recorded probe layout provenance for the given class
+	 * identifier, or <code>null</code> if unavailable or ambiguous.
+	 *
+	 * @param classId
+	 *            class identifier
+	 * @return recorded probe layout provenance, or <code>null</code>
+	 */
+	public final ProbeLayoutInfo getProbeLayout(final long classId) {
+		final ProbeLayoutInfo layout = probeLayouts.get(Long.valueOf(classId));
+		return layout == AMBIGUOUS_LAYOUT ? null : layout;
 	}
 
 	/**
