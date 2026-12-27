@@ -44,14 +44,12 @@ import org.jacoco.core.analysis.IMethodCoverage;
 import org.jacoco.core.analysis.ISourceNode;
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataStore;
-import org.jacoco.core.instr.Instrumenter;
 import org.jacoco.core.internal.analysis.ClassCoverageImpl;
 import org.jacoco.core.internal.analysis.SourceNodeImpl;
 import org.jacoco.core.internal.analysis.filter.Filters;
 import org.jacoco.core.internal.data.CRC64;
 import org.jacoco.core.internal.instr.InstrSupport;
 import org.jacoco.core.internal.instr.ProbeCounter;
-import org.jacoco.core.runtime.LoggerRuntime;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ByteVector;
@@ -904,10 +902,19 @@ class ProbeMappingCacheTest {
 		assertUnavailableDistinctFromZeroHits(corruptResult,
 				UnavailableReason.INVALID_CLASS_BYTES, zeroResult);
 
-		// 5. Already-instrumented class bytes
-		final Instrumenter instrumenter = new Instrumenter(new LoggerRuntime());
-		final byte[] instrumentedBytes = instrumenter.instrument(classBytes,
-				className);
+		// 5. Already-instrumented class bytes (synthetic $jacocoData field so
+		// this unit test stays compatible with PIT's DisableJacocoTransformer;
+		// real Instrumenter output is also covered in
+		// ProbeMappingInstrumenterIntegrationTest)
+		final ClassWriter instrCw = new ClassWriter(0);
+		instrCw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, className, null,
+				"java/lang/Object", null);
+		instrCw.visitField(
+				Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC
+						| Opcodes.ACC_SYNTHETIC,
+				InstrSupport.DATAFIELD_NAME, "[Z", null, null).visitEnd();
+		instrCw.visitEnd();
+		final byte[] instrumentedBytes = instrCw.toByteArray();
 		final IllegalArgumentException fpInstrumentedError = assertThrows(
 				IllegalArgumentException.class, () -> ProbeLayoutFingerprint
 						.compute(instrumentedBytes, EntryProbePolicy.NONE));
