@@ -46,6 +46,13 @@ public class EntryProbeInstrumentationBenchmarkTest {
 		verifyCorpus("SYNTHETIC_512", 512);
 	}
 
+	@Test(expected = IllegalArgumentException.class)
+	public void unknown_corpus_is_rejected() throws Exception {
+		final EntryProbeInstrumentationBenchmark benchmark = new EntryProbeInstrumentationBenchmark();
+		benchmark.corpus = "UNKNOWN_CORPUS";
+		benchmark.setup();
+	}
+
 	private static void verifyCorpus(final String corpusName,
 			final int minExpectedClasses) throws Exception {
 		final EntryProbeInstrumentationBenchmark benchmark = new EntryProbeInstrumentationBenchmark();

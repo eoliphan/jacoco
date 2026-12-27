@@ -105,6 +105,10 @@ public class EntryProbeInstrumentationBenchmark {
 			final List<RepeatedAnalysisWorkload.ClassEntry> entries = RepeatedAnalysisWorkload
 					.loadCorpus(RepeatedAnalysisWorkload.CLASSPATH_CORE_CORPUS,
 							EntryProbePolicy.SELECTIVE);
+			if (entries.isEmpty()) {
+				throw new IllegalStateException(
+						"No coverable classes found for corpus: " + corpusName);
+			}
 			inputs = new ClassInput[entries.size()];
 			int interfaces = 0;
 			long bytes = 0L;

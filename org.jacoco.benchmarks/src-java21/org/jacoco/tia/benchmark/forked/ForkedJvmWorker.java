@@ -151,24 +151,28 @@ public final class ForkedJvmWorker {
 		// Phase 2b: Shared startup evidence collection / drain before tests.
 		final long sharedDrainStartNs = System.nanoTime();
 		int sharedStartupResolvedClasses = 0;
+		ScopedEvidence sharedStartupEvidence = null;
 		if (config.mode == BenchmarkMode.TIA_SPI) {
 			final ITiaAgent tiaAgent = TiaRT.getAgent();
 			final TiaEvidenceCollector collector = new TiaEvidenceCollector(
 					cache, classBytesProvider, FilterPolicy.TIA_SAFE,
 					appFilter);
 			if (config.startupCpuUnits > 0) {
-				final ScopedEvidence shared = collector.collectSharedEvidence(
+				sharedStartupEvidence = collector.collectSharedEvidence(
 						tiaAgent, config.runId,
 						"shared-startup-fork-" + config.forkIndex,
 						ScopeTarget.jvm("fork-" + config.forkIndex), true);
-				if (!shared.isComplete()
-						|| !shared.unresolvedClasses().isEmpty()) {
+				if (!sharedStartupEvidence.isComplete()
+						|| !sharedStartupEvidence.unresolvedClasses()
+								.isEmpty()) {
 					throw new AssertionError(
 							"Shared startup evidence was not COMPLETE: "
-									+ shared.completeness() + ", unresolved="
-									+ shared.unresolvedClasses().size());
+									+ sharedStartupEvidence.completeness()
+									+ ", unresolved=" + sharedStartupEvidence
+											.unresolvedClasses().size());
 				}
-				sharedStartupResolvedClasses = shared.classEvidence().size();
+				sharedStartupResolvedClasses = sharedStartupEvidence
+						.classEvidence().size();
 			} else {
 				collector.drainBeforeAttempt(tiaAgent, config.runId, true);
 			}
@@ -191,6 +195,23 @@ public final class ForkedJvmWorker {
 			stockListener = null;
 		}
 		final long sharedDrainNanos = System.nanoTime() - sharedDrainStartNs;
+		if (sharedStartupEvidence != null) {
+			for (final ClassEvidence ce : sharedStartupEvidence.classEvidence()
+					.values()) {
+				if (ce.entryEvidenceAvailable() != config.entryProbes) {
+					throw new AssertionError(
+							"Shared ClassEvidence.entryEvidenceAvailable mismatch for "
+									+ ce.className() + ": expected="
+									+ config.entryProbes + ", actual="
+									+ ce.entryEvidenceAvailable());
+				}
+				if (!config.entryProbes && !ce.enteredMethods().isEmpty()) {
+					throw new AssertionError(
+							"Unexpected shared enteredMethods when entryProbes=false for "
+									+ ce.className());
+				}
+			}
+		}
 
 		// Phase 3: Execute assigned JUnit 5 suite classes.
 		ForkedBenchmarkSuites.configure(config.workUnits,

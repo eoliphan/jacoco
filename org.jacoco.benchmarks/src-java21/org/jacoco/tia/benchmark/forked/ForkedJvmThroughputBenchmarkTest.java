@@ -56,6 +56,12 @@ public class ForkedJvmThroughputBenchmarkTest {
 				assertEquals("Byte mismatch at offset " + i, bytesA[i],
 						bytesB[i]);
 			}
+			try {
+				SyntheticServiceJarBuilder.generateClassBytes(-1);
+				fail("Expected IllegalArgumentException for negative moduleIndex");
+			} catch (final IllegalArgumentException expected) {
+				// expected
+			}
 		} finally {
 			jarA.delete();
 			jarB.delete();

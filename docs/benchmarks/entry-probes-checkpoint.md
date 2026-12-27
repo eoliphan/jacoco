@@ -42,7 +42,7 @@ All correctness gates run independently of performance objectives and must pass 
    - `TiaRT.getAgent().getEntryProbePolicy()` is asserted equal to `SELECTIVE` when `entryprobes=true` (and `NONE` when `entryprobes=false`), every resolved `ClassEvidence` matches `entryEvidenceAvailable() == entryProbes`, `totalEnteredMethods > 0` when `entryprobes=true`, `100%` of invocations are `COMPLETE`, `0` unresolved classes and `0` stock fallbacks occur, and per-test standard `(hitMethods, hitLines)` SHA-256 digests match `STOCK_JACOCO` bit-for-bit across all `60` tests.
 4. **Build and CI isolation**:
    - Upstream default mode (`./mvnw -V -B -e clean package -pl org.jacoco.benchmarks -am -Djacoco.skip=true -DskipTests -Dmaven.javadoc.skip=true`) builds cleanly with zero Java 21 leakage into `src/`.
-   - Java 21 fork mode (`./mvnw -V -B -e clean verify -Ptia-fork -pl org.jacoco.benchmarks -am -Djacoco.skip=true -Dmaven.javadoc.skip=true`) passes `spotless:check`, EPL-2.0 license header checks, `javap -v` `major version: 65` checks, and all `8` Surefire test suites (`32` tests, `0` failures, `0` errors, `0` skipped).
+   - Java 21 fork mode (`./mvnw -V -B -e clean verify -Ptia-fork -pl org.jacoco.benchmarks -am -Djacoco.skip=true -Dmaven.javadoc.skip=true`) passes `spotless:check`, EPL-2.0 license header checks, `javap -v` `major version: 65` checks, and all `8` Surefire test suites (`33` tests, `0` failures, `0` errors, `0` skipped).
 
 ## Toolchain and Host
 
