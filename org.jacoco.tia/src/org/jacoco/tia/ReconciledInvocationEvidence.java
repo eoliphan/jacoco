@@ -327,6 +327,68 @@ public record ReconciledInvocationEvidence(String testRunId,
 		return Set.copyOf(methods);
 	}
 
+	/**
+	 * Returns the union of direct Kotlin inline fragment lines keyed by
+	 * declaring VM class name.
+	 *
+	 * @return immutable map of declaring VM class names to hit original source
+	 *         lines
+	 */
+	public Map<String, Set<Integer>> directHitFragments() {
+		return hitFragments(directClassEvidence);
+	}
+
+	/**
+	 * Returns the union of effective Kotlin inline fragment lines (direct,
+	 * shared, and unresolved) keyed by declaring VM class name.
+	 *
+	 * @return immutable map of declaring VM class names to hit original source
+	 *         lines
+	 */
+	public Map<String, Set<Integer>> effectiveHitFragments() {
+		return hitFragments(effectiveClassEvidence);
+	}
+
+	/**
+	 * Returns the union of effective Kotlin inline fragment original source
+	 * lines attributed to the given declaring VM class name.
+	 *
+	 * @param declaringVmClassName
+	 *            declaring VM internal class name from SMAP fragments
+	 * @return immutable set of hit original source line numbers
+	 */
+	public Set<Integer> effectiveHitFragments(
+			final String declaringVmClassName) {
+		Objects.requireNonNull(declaringVmClassName,
+				"declaringVmClassName must not be null");
+		final Set<Integer> lines = new LinkedHashSet<>();
+		for (final ClassEvidence ce : effectiveClassEvidence.values()) {
+			final Set<Integer> classLines = ce.hitFragments()
+					.get(declaringVmClassName);
+			if (classLines != null) {
+				lines.addAll(classLines);
+			}
+		}
+		return Set.copyOf(lines);
+	}
+
+	private static Map<String, Set<Integer>> hitFragments(
+			final Map<ClassIdentity, ClassEvidence> evidence) {
+		final Map<String, Set<Integer>> grouped = new LinkedHashMap<>();
+		for (final ClassEvidence ce : evidence.values()) {
+			for (final Map.Entry<String, Set<Integer>> entry : ce.hitFragments()
+					.entrySet()) {
+				grouped.computeIfAbsent(entry.getKey(),
+						k -> new LinkedHashSet<>()).addAll(entry.getValue());
+			}
+		}
+		final Map<String, Set<Integer>> result = new LinkedHashMap<>();
+		for (final Map.Entry<String, Set<Integer>> entry : grouped.entrySet()) {
+			result.put(entry.getKey(), Set.copyOf(entry.getValue()));
+		}
+		return Collections.unmodifiableMap(result);
+	}
+
 	private static Set<MethodId> hitMethods(
 			final Map<ClassIdentity, ClassEvidence> evidence,
 			final String vmClassName) {

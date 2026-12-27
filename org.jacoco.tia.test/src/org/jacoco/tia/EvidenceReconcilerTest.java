@@ -1651,6 +1651,45 @@ class EvidenceReconcilerTest {
 				.orElseThrow().unresolvedHitMethods(CLASS_A.className()));
 	}
 
+	@Test
+	void reconciled_invocation_propagates_and_unions_kotlin_hit_fragments() {
+		final ClassEvidence directFrag = new ClassEvidence(CLASS_A,
+				Set.of(METHOD_1), Set.of(10),
+				Map.of("com/example/CalleeKt", Set.of(100, 101)),
+				Set.of(METHOD_1), true);
+		final ClassEvidence sharedFrag = new ClassEvidence(CLASS_B,
+				Set.of(METHOD_2), Set.of(20),
+				Map.of("com/example/CalleeKt", Set.of(102),
+						"com/example/SharedCalleeKt", Set.of(50)),
+				Set.of(METHOD_2), true);
+		final ReconciledRunEvidence run = new EvidenceReconciler(RUN_ID)
+				.expect(new ExpectedExecution("inv-1", "c-1", "jvm-1"))
+				.recordAttempt(cleanAttempt("inv-1", "inv-1#1", 1, "jvm-1",
+						TestAttemptOutcome.SUCCESSFUL,
+						Map.of(CLASS_A, directFrag)))
+				.recordScopedEvidence(ScopedEvidence.sharedSetup(RUN_ID,
+						"shared-1", "jvm-1", ScopeTarget.container("c-1"),
+						Map.of(CLASS_B, sharedFrag)))
+				.recordJvmReport(JvmReport.exitedClean("jvm-1")).reconcile();
+
+		final ReconciledInvocationEvidence inv = run.invocation("inv-1")
+				.orElseThrow();
+		assertEquals(Map.of("com/example/CalleeKt", Set.of(100, 101)),
+				inv.directHitFragments());
+		assertEquals(
+				Map.of("com/example/CalleeKt", Set.of(100, 101, 102),
+						"com/example/SharedCalleeKt", Set.of(50)),
+				inv.effectiveHitFragments());
+		assertEquals(Set.of(100, 101, 102),
+				inv.effectiveHitFragments("com/example/CalleeKt"));
+		assertEquals(Set.of(50),
+				inv.effectiveHitFragments("com/example/SharedCalleeKt"));
+		assertEquals(Set.of(),
+				inv.effectiveHitFragments("com/example/AbsentKt"));
+		assertThrows(NullPointerException.class,
+				() -> inv.effectiveHitFragments(null));
+	}
+
 	// =========================================================================
 	// Helpers
 	// =========================================================================

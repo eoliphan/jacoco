@@ -12,15 +12,19 @@
  *******************************************************************************/
 package org.jacoco.tia;
 
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 import org.jacoco.core.analysis.ISourceNode;
 
 /**
- * Immutable resolved method and source-line evidence for a single class version
- * within a test attempt or invocation union.
+ * Immutable resolved method, source-line, Kotlin inline fragment, and
+ * method-entry evidence for a single class version within a test attempt or
+ * invocation union.
  *
  * @param classIdentity
  *            pre-instrumentation class identifier and VM name
@@ -29,6 +33,11 @@ import org.jacoco.core.analysis.ISourceNode;
  * @param hitLines
  *            immutable set of source line numbers with at least one standard
  *            coverage hit after filtering
+ * @param hitFragments
+ *            immutable map from declaring VM class name to immutable non-empty
+ *            set of original source line numbers with at least one pre-filter
+ *            Kotlin inline fragment hit, kept separate from filtered
+ *            {@code hitLines}
  * @param enteredMethods
  *            immutable set of methods whose method-entry probe recorded a hit
  * @param entryEvidenceAvailable
@@ -38,24 +47,84 @@ import org.jacoco.core.analysis.ISourceNode;
  */
 public record ClassEvidence(ClassIdentity classIdentity,
 		Set<MethodId> hitMethods, Set<Integer> hitLines,
-		Set<MethodId> enteredMethods, boolean entryEvidenceAvailable) {
+		Map<String, Set<Integer>> hitFragments, Set<MethodId> enteredMethods,
+		boolean entryEvidenceAvailable) {
 
 	/**
-	 * Validates fields and copies method and line sets defensively.
+	 * Validates fields and copies method, line, and fragment collections
+	 * defensively.
 	 */
 	public ClassEvidence {
 		Objects.requireNonNull(classIdentity, "classIdentity must not be null");
 		Objects.requireNonNull(hitMethods, "hitMethods must not be null");
 		Objects.requireNonNull(hitLines, "hitLines must not be null");
+		Objects.requireNonNull(hitFragments, "hitFragments must not be null");
 		Objects.requireNonNull(enteredMethods,
 				"enteredMethods must not be null");
 		hitMethods = Set.copyOf(hitMethods);
 		hitLines = Set.copyOf(hitLines);
+		hitFragments = copyFragments(hitFragments);
 		enteredMethods = Set.copyOf(enteredMethods);
 		if (hitLines.contains(Integer.valueOf(ISourceNode.UNKNOWN_LINE))) {
 			throw new IllegalArgumentException(
 					"hitLines must not contain UNKNOWN_LINE (-1)");
 		}
+	}
+
+	/**
+	 * Creates class evidence with no Kotlin inline fragments.
+	 *
+	 * @param classIdentity
+	 *            pre-instrumentation class identifier and VM name
+	 * @param hitMethods
+	 *            methods with at least one standard coverage hit
+	 * @param hitLines
+	 *            source lines with at least one standard coverage hit
+	 * @param enteredMethods
+	 *            methods whose method-entry probe recorded a hit
+	 * @param entryEvidenceAvailable
+	 *            whether method-entry probe tail evidence was present
+	 */
+	public ClassEvidence(final ClassIdentity classIdentity,
+			final Set<MethodId> hitMethods, final Set<Integer> hitLines,
+			final Set<MethodId> enteredMethods,
+			final boolean entryEvidenceAvailable) {
+		this(classIdentity, hitMethods, hitLines, Map.of(), enteredMethods,
+				entryEvidenceAvailable);
+	}
+
+	private static Map<String, Set<Integer>> copyFragments(
+			final Map<String, Set<Integer>> fragments) {
+		if (fragments.isEmpty()) {
+			return Map.of();
+		}
+		final Map<String, Set<Integer>> copy = new HashMap<>(fragments.size());
+		for (final Map.Entry<String, Set<Integer>> entry : fragments
+				.entrySet()) {
+			final String declaringClass = Objects.requireNonNull(entry.getKey(),
+					"hitFragments class name must not be null");
+			if (declaringClass.isEmpty()) {
+				throw new IllegalArgumentException(
+						"hitFragments class name must not be empty");
+			}
+			final Set<Integer> lines = Objects.requireNonNull(entry.getValue(),
+					"hitFragments lines must not be null");
+			final Set<Integer> copiedLines = Set.copyOf(lines);
+			if (copiedLines.isEmpty()) {
+				throw new IllegalArgumentException(
+						"hitFragments lines must not be empty for "
+								+ declaringClass);
+			}
+			for (final Integer line : copiedLines) {
+				if (line.intValue() < 0) {
+					throw new IllegalArgumentException(
+							"hitFragments must not contain negative line "
+									+ line + " for " + declaringClass);
+				}
+			}
+			copy.put(declaringClass, copiedLines);
+		}
+		return Map.copyOf(copy);
 	}
 
 	/**
@@ -73,7 +142,8 @@ public record ClassEvidence(ClassIdentity classIdentity,
 		return new ClassEvidence(
 				new ClassIdentity(identity.classId(), identity.className()),
 				resolved.hitMethods(), resolved.hitLines(),
-				resolved.enteredMethods(), resolved.entryEvidenceAvailable());
+				resolved.hitFragments(), resolved.enteredMethods(),
+				resolved.entryEvidenceAvailable());
 	}
 
 	/**
@@ -95,14 +165,14 @@ public record ClassEvidence(ClassIdentity classIdentity,
 	}
 
 	/**
-	 * Returns whether any method, line, or entry hit was recorded for this
-	 * class.
+	 * Returns whether any method, line, fragment, or entry hit was recorded for
+	 * this class.
 	 *
 	 * @return {@code true} if at least one hit is present
 	 */
 	public boolean hasHits() {
 		return !hitMethods.isEmpty() || !hitLines.isEmpty()
-				|| !enteredMethods.isEmpty();
+				|| !hitFragments.isEmpty() || !enteredMethods.isEmpty();
 	}
 
 	/**
@@ -130,12 +200,34 @@ public record ClassEvidence(ClassIdentity classIdentity,
 		mergedMethods.addAll(other.hitMethods);
 		final Set<Integer> mergedLines = new LinkedHashSet<>(this.hitLines);
 		mergedLines.addAll(other.hitLines);
+		final Map<String, Set<Integer>> mergedFragments = mergeFragments(
+				this.hitFragments, other.hitFragments);
 		final Set<MethodId> mergedEntered = new LinkedHashSet<>(
 				this.enteredMethods);
 		mergedEntered.addAll(other.enteredMethods);
 		return new ClassEvidence(this.classIdentity, mergedMethods, mergedLines,
-				mergedEntered,
+				mergedFragments, mergedEntered,
 				this.entryEvidenceAvailable && other.entryEvidenceAvailable);
+	}
+
+	private static Map<String, Set<Integer>> mergeFragments(
+			final Map<String, Set<Integer>> first,
+			final Map<String, Set<Integer>> second) {
+		if (first.isEmpty()) {
+			return second;
+		}
+		if (second.isEmpty()) {
+			return first;
+		}
+		final Map<String, Set<Integer>> merged = new LinkedHashMap<>();
+		for (final Map.Entry<String, Set<Integer>> entry : first.entrySet()) {
+			merged.put(entry.getKey(), new LinkedHashSet<>(entry.getValue()));
+		}
+		for (final Map.Entry<String, Set<Integer>> entry : second.entrySet()) {
+			merged.computeIfAbsent(entry.getKey(), k -> new LinkedHashSet<>())
+					.addAll(entry.getValue());
+		}
+		return merged;
 	}
 
 }

@@ -321,4 +321,49 @@ public record InvocationEvidence(String testRunId, String invocationId,
 		return Collections.unmodifiableMap(result);
 	}
 
+	/**
+	 * Returns the union of Kotlin inline fragment original source lines
+	 * attributed to the given declaring VM class name across all attempts of
+	 * this invocation.
+	 *
+	 * @param declaringVmClassName
+	 *            declaring VM internal class name from SMAP fragments
+	 * @return immutable set of hit original source line numbers
+	 */
+	public Set<Integer> hitFragments(final String declaringVmClassName) {
+		Objects.requireNonNull(declaringVmClassName,
+				"declaringVmClassName must not be null");
+		final Set<Integer> lines = new LinkedHashSet<>();
+		for (final ClassEvidence ce : unionClassEvidence.values()) {
+			final Set<Integer> classLines = ce.hitFragments()
+					.get(declaringVmClassName);
+			if (classLines != null) {
+				lines.addAll(classLines);
+			}
+		}
+		return Set.copyOf(lines);
+	}
+
+	/**
+	 * Returns an immutable map from declaring VM class name to unioned original
+	 * source lines across all Kotlin inline fragments in this invocation.
+	 *
+	 * @return map of declaring VM class names to original source lines
+	 */
+	public Map<String, Set<Integer>> hitFragmentsByClass() {
+		final Map<String, Set<Integer>> grouped = new LinkedHashMap<>();
+		for (final ClassEvidence ce : unionClassEvidence.values()) {
+			for (final Map.Entry<String, Set<Integer>> entry : ce.hitFragments()
+					.entrySet()) {
+				grouped.computeIfAbsent(entry.getKey(),
+						k -> new LinkedHashSet<>()).addAll(entry.getValue());
+			}
+		}
+		final Map<String, Set<Integer>> result = new LinkedHashMap<>();
+		for (final Map.Entry<String, Set<Integer>> entry : grouped.entrySet()) {
+			result.put(entry.getKey(), Set.copyOf(entry.getValue()));
+		}
+		return Collections.unmodifiableMap(result);
+	}
+
 }
