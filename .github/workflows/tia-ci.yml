@@ -120,6 +120,8 @@ jobs:
           for report in \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.ProbeHitsProperties.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.EvidenceReconcilerTest.xml \
+            org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.EvidenceReconcilerProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeCollectionMutationTest.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectHitsAndResetProperties.xml \
             org.jacoco.tia.test/target/surefire-reports/TEST-org.jacoco.tia.RuntimeDataCollectionOutcomeProperties.xml \
@@ -396,6 +398,19 @@ jobs:
           report_path = sys.argv[1]
           allowed_classes = {
               "org.jacoco.tia.ProbeHits",
+              "org.jacoco.tia.AttributionKind",
+              "org.jacoco.tia.CompletenessGap",
+              "org.jacoco.tia.CompletenessGapReason",
+              "org.jacoco.tia.EvidenceAttribution",
+              "org.jacoco.tia.EvidenceReconciler",
+              "org.jacoco.tia.ExpectedExecution",
+              "org.jacoco.tia.JvmLifecycleStatus",
+              "org.jacoco.tia.JvmReport",
+              "org.jacoco.tia.ReconciledInvocationEvidence",
+              "org.jacoco.tia.ReconciledRunEvidence",
+              "org.jacoco.tia.ScopeTarget",
+              "org.jacoco.tia.ScopedEvidence",
+              "org.jacoco.tia.TiaEvidenceCollector",
               "org.jacoco.core.data.ExecutionData",
               "org.jacoco.core.data.ExecutionDataStore",
               "org.jacoco.core.data.ProbeScanner",
@@ -410,9 +425,25 @@ jobs:
           required_mutated_classes = allowed_classes - {
               "org.jacoco.core.runtime.DeliveryOutcome",
               "org.jacoco.core.runtime.EvidenceCompleteness",
+              "org.jacoco.tia.AttributionKind",
+              "org.jacoco.tia.CompletenessGapReason",
+              "org.jacoco.tia.JvmLifecycleStatus",
           }
           new_tia_classes = {
               "org.jacoco.tia.ProbeHits",
+              "org.jacoco.tia.AttributionKind",
+              "org.jacoco.tia.CompletenessGap",
+              "org.jacoco.tia.CompletenessGapReason",
+              "org.jacoco.tia.EvidenceAttribution",
+              "org.jacoco.tia.EvidenceReconciler",
+              "org.jacoco.tia.ExpectedExecution",
+              "org.jacoco.tia.JvmLifecycleStatus",
+              "org.jacoco.tia.JvmReport",
+              "org.jacoco.tia.ReconciledInvocationEvidence",
+              "org.jacoco.tia.ReconciledRunEvidence",
+              "org.jacoco.tia.ScopeTarget",
+              "org.jacoco.tia.ScopedEvidence",
+              "org.jacoco.tia.TiaEvidenceCollector",
               "org.jacoco.core.data.ProbeScanner",
               "org.jacoco.core.data.ProbeScannerJava21",
               "org.jacoco.core.runtime.CollectionOutcome",
@@ -501,7 +532,7 @@ jobs:
               c_tot, c_det, c_surv, c_nocov = counts[cls]
               c_pct = 100.0 * c_det / c_tot
               print(f"  - `{cls}`: {c_det}/{c_tot} ({c_pct:.1f}%, survived={c_surv}, no_coverage={c_nocov})")
-          print("- Enum classes in scope with 0 generated mutations: `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`")
+          print("- Enum classes in scope with 0 generated mutations: `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`, `org.jacoco.tia.AttributionKind`, `org.jacoco.tia.CompletenessGapReason`, `org.jacoco.tia.JvmLifecycleStatus`")
 
           if overall_pct < 90.0 or tia_pct < 90.0:
               sys.stderr.write(

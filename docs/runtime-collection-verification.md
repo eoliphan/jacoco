@@ -1,6 +1,6 @@
-# Runtime Collection Stress and Mutation Verification
+# Runtime Collection and Reconciliation Verification
 
-This document records the jcstress concurrency cases, outcome classifications, and PIT mutation scope for the runtime collection path (`#44`, parent `#9`).
+This document records the jcstress concurrency cases, outcome classifications, and PIT mutation scope for the runtime collection path (`#44`, parent `#9`) and expected-execution evidence reconciliation (`#42`, parent `#9`).
 
 ## jcstress Concurrency Suite
 
@@ -101,11 +101,25 @@ Run locally:
 | `org.jacoco.core.runtime.DeliveryOutcome` | New TIA runtime enum | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.core.runtime.EvidenceCompleteness` | New TIA runtime enum | 0 | 0 | N/A | 0 | 0 |
 | `org.jacoco.core.runtime.ExecutionDataSnapshot` | New TIA runtime logic | 17 | 17 | 100.0% | 0 | 0 |
-| `org.jacoco.core.runtime.RuntimeData` | Touched runtime class | 35 | 35 | 100.0% | 0 | 0 |
+| `org.jacoco.core.runtime.RuntimeData` | Touched runtime class | 41 | 41 | 100.0% | 0 | 0 |
 | `org.jacoco.core.runtime.UncertaintyScope` | New TIA runtime enum | 3 | 2 | 66.7% | 1 | 0 |
+| `org.jacoco.tia.AttributionKind` | New TIA reconciliation enum | 0 | 0 | N/A | 0 | 0 |
+| `org.jacoco.tia.CompletenessGap` | New TIA reconciliation logic | 1 | 1 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.CompletenessGapReason` | New TIA reconciliation enum | 0 | 0 | N/A | 0 | 0 |
+| `org.jacoco.tia.EvidenceAttribution` | New TIA reconciliation logic | 18 | 18 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.EvidenceReconciler` | New TIA reconciliation logic | 190 | 179 | 94.2% | 10 | 1 |
+| `org.jacoco.tia.ExpectedExecution` | New TIA reconciliation logic | 5 | 5 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.JvmLifecycleStatus` | New TIA reconciliation enum | 0 | 0 | N/A | 0 | 0 |
+| `org.jacoco.tia.JvmReport` | New TIA reconciliation logic | 14 | 14 | 100.0% | 0 | 0 |
 | `org.jacoco.tia.ProbeHits` | New TIA companion logic | 8 | 8 | 100.0% | 0 | 0 |
-| **Total (all touched runtime/data + TIA)** | | **148** | **144** | **97.3%** | **4** | **0** |
-| **Subtotal (new TIA production logic)** | | **110** | **106** | **96.4%** | **4** | **0** |
+| `org.jacoco.tia.ReconciledInvocationEvidence` | New TIA reconciliation logic | 37 | 37 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.ReconciledRunEvidence` | New TIA reconciliation logic | 14 | 14 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.ScopeTarget` | New TIA reconciliation logic | 22 | 22 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.ScopedEvidence` | New TIA reconciliation logic | 30 | 30 | 100.0% | 0 | 0 |
+| `org.jacoco.tia.TiaEvidenceCollector` | Touched TIA collector logic | 56 | 56 | 100.0% | 0 | 0 |
+| **Total (all touched runtime/data + TIA)** | | **541** | **526** | **97.2%** | **14** | **1** |
+| **Subtotal (new TIA production logic)** | | **497** | **482** | **97.0%** | **14** | **1** |
+| **Subtotal (#42 reconciliation + collector)** | | **387** | **376** | **97.2%** | **10** | **1** |
 
 ### Justified Exclusions
 
@@ -113,8 +127,11 @@ Run locally:
    - `generateArgumentArray`, `generateAccessCall`: Untouched upstream ASM bytecode-emission helpers used during class instrumentation to call `RuntimeData.equals(Object[])`. They are outside the runtime collection path and are tested by `org.jacoco.core.test/RuntimeDataTest` and `org.jacoco.core.test.validation`.
 2. **PIT `<excludedClasses>` and `<excludedTestClasses>` test and harness infrastructure**:
    - `*Test`, `*Tests`, `*TestCase`, `*Properties`, `org.jacoco.tia.jcstress.*`, `*_jcstress`, `*_jcstress_*`: Test code and generated jcstress harness classes are excluded so PIT mutates production classes only.
-   - `org.jacoco.tia.fuzz.*`, `org.jacoco.tia.ProbeMappingCacheTest`, `org.jacoco.tia.EntryProbeMappingTest`, `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest`: Excluded from PIT test minions because PIT's built-in `DisableJacocoTransformer` unconditionally rewrites `org.jacoco.core.instr.Instrumenter.instrument(byte[])` to a no-op, which breaks tests that assert on `Instrumenter` output (none exercises runtime collection mutations).
-3. **Documented equivalent survivors (4 total, not excluded from PIT)**:
+   - `org.jacoco.tia.fuzz.*`, `org.jacoco.tia.ProbeMappingCacheTest`, `org.jacoco.tia.EntryProbeMappingTest`, `org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest`: Excluded from PIT test minions because PIT's built-in `DisableJacocoTransformer` unconditionally rewrites `org.jacoco.core.instr.Instrumenter.instrument(byte[])` to a no-op, which breaks tests that assert on `Instrumenter` output (none exercises runtime collection or reconciliation mutations).
+3. **Pure enum classes in scope with 0 generated mutations**:
+   - `org.jacoco.core.runtime.DeliveryOutcome`, `org.jacoco.core.runtime.EvidenceCompleteness`, `org.jacoco.tia.AttributionKind`, `org.jacoco.tia.CompletenessGapReason`, `org.jacoco.tia.JvmLifecycleStatus`: Pure enumerations with no executable branch logic.
+4. **Documented equivalent survivors (not excluded from PIT)**:
    - `ProbeScannerJava21#hasHits` line 29 (`ConditionalsBoundaryMutator` `len < 16` -> `len <= 16` and `NegateConditionalsMutator` `len < 16` -> `len >= 16`): Performance dispatch threshold between `hasHitsLoop` and `Arrays.mismatch`; both paths compute the same boolean result for every array length.
    - `ProbeScannerJava21#hasHits` line 32 (`ConditionalsBoundaryMutator` `len <= 4096` -> `len < 4096`): Single-chunk fast path versus chunked loop; for `len == 4096` the chunked loop executes one identical `Arrays.mismatch` call over `[0, 4096)`.
    - `UncertaintyScope#widenToAtLeast` line 42 (`ConditionalsBoundaryMutator` `ordinal() < minimum.ordinal()` -> `ordinal() <= minimum.ordinal()`): For enum constants, equal ordinals imply `this == minimum`, so both branches return the same enum value.
+   - `EvidenceReconciler` remaining 11 defensive/redundant-guard survivors (10 survived, 1 no-coverage: `observedJvmIds` null-add guards, fallback widening branches where subsequent `justifyUnresolvedScope` or `ScopeTarget.widest` produces the same conservative scope, and overlapping non-quiescent/unclean flags).
