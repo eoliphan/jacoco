@@ -231,6 +231,16 @@ class ProbeEvidenceMergeTest {
 		assertFalse(evSwapA.isLayoutCompatibleWith(evSwapB));
 		assertThrows(IllegalStateException.class, () -> evSwapA.merge(evSwapB));
 
+		// Confirm stock ExecutionData.merge cannot detect equal-count swapped
+		// layouts (ADR-0010/ADR-0014 motivation for fingerprint-checked merge)
+		final ExecutionData stockSwapA = new ExecutionData(swappedId,
+				swappedName, new boolean[swappedCount]);
+		final ExecutionData stockSwapB = new ExecutionData(swappedId,
+				swappedName, new boolean[swappedCount]);
+		stockSwapB.getProbes()[0] = true;
+		stockSwapA.merge(stockSwapB);
+		assertTrue(stockSwapA.getProbes()[0]);
+
 		// 3. Shifted (N_std, M_entry) split with equal Class ID, class name,
 		// SELECTIVE policy, and equal total probe count (5)
 		final String splitName = "org/jacoco/tia/test/MergeShiftedSplit";

@@ -89,9 +89,6 @@ class EntryProbeMappingTest {
 		}
 
 		private static int throwingCallee(final String s) {
-			if (s == null) {
-				throw new IllegalArgumentException("null");
-			}
 			return s.length();
 		}
 
@@ -262,16 +259,16 @@ class EntryProbeMappingTest {
 							"(Ljava/lang/Object;)Ljava/lang/String;"),
 					hasLineNumbers);
 
-			// 5. First-line callee failure (both caller and callee entered,
-			// caller has no standard probe hit)
+			// 5. First-line callee failure (both caller and callee throw
+			// implicitly before any standard probe executes)
 			final Method calleeCaller = loaded
 					.getDeclaredMethod("firstLineCalleeFail", String.class);
 			calleeCaller.setAccessible(true);
 			try {
 				calleeCaller.invoke(instance, new Object[] { null });
-				fail("Expected IllegalArgumentException");
+				fail("Expected NullPointerException");
 			} catch (final InvocationTargetException e) {
-				assertInstanceOf(IllegalArgumentException.class, e.getCause());
+				assertInstanceOf(NullPointerException.class, e.getCause());
 			}
 			final ExecutionData calleeData = collectSingleClass(runtimeData,
 					classId);
@@ -281,10 +278,14 @@ class EntryProbeMappingTest {
 							ProbeEvidence.from(calleeData,
 									EntryProbePolicy.SELECTIVE, runtimeFp)));
 			assertTrue(calleeRes.entryEvidenceAvailable());
-			assertTrue(calleeRes.enteredMethods().contains(new MethodId(
-					"firstLineCalleeFail", "(Ljava/lang/String;)I")));
-			assertFalse(calleeRes.hitMethods().contains(new MethodId(
-					"firstLineCalleeFail", "(Ljava/lang/String;)I")));
+			assertEquals(Set.of(
+					new MethodId("firstLineCalleeFail",
+							"(Ljava/lang/String;)I"),
+					new MethodId("throwingCallee", "(Ljava/lang/String;)I")),
+					calleeRes.enteredMethods());
+			assertTrue(calleeRes.hitMethods().isEmpty());
+			assertTrue(calleeRes.hitLines().isEmpty());
+			assertTrue(calleeRes.hitFragments().isEmpty());
 
 			// Normal call still records standard hits AND entry hit
 			final Method normalBranch = loaded.getDeclaredMethod("normalBranch",

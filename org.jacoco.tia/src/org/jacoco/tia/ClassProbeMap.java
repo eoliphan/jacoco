@@ -91,14 +91,6 @@ final class ClassProbeMap {
 		return standardMapping.matchesClassBytesDigest(candidateSha256);
 	}
 
-	int standardProbeCount() {
-		return standardMapping.standardProbeCount();
-	}
-
-	int totalProbeCount() {
-		return standardMapping.standardProbeCount() + tailProbeToMethod.length;
-	}
-
 	ProbeMappingResult resolve(final byte[] originalClassBytes,
 			final byte[] originalClassBytesSha256, final ProbeHits probeHits,
 			final ProbeMappingCache.StockStandardAnalyzer stockAnalyzer,

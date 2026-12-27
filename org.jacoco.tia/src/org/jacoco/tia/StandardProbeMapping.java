@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -63,6 +64,29 @@ final class StandardProbeMapping {
 			final int[] probeFragmentClassIndices,
 			final int[] probeFragmentLines,
 			final boolean staticMappingSupported) {
+		Objects.requireNonNull(className, "className must not be null");
+		Objects.requireNonNull(classBytesSha256,
+				"classBytesSha256 must not be null");
+		Objects.requireNonNull(standardPrefixSha256,
+				"standardPrefixSha256 must not be null");
+		Objects.requireNonNull(methods, "methods must not be null");
+		Objects.requireNonNull(methodProbeOffsets,
+				"methodProbeOffsets must not be null");
+		Objects.requireNonNull(filteredMethods,
+				"filteredMethods must not be null");
+		Objects.requireNonNull(standardProbeToMethod,
+				"standardProbeToMethod must not be null");
+		Objects.requireNonNull(probeLineOffsets,
+				"probeLineOffsets must not be null");
+		Objects.requireNonNull(probeLines, "probeLines must not be null");
+		Objects.requireNonNull(fragmentClassNames,
+				"fragmentClassNames must not be null");
+		Objects.requireNonNull(probeFragmentOffsets,
+				"probeFragmentOffsets must not be null");
+		Objects.requireNonNull(probeFragmentClassIndices,
+				"probeFragmentClassIndices must not be null");
+		Objects.requireNonNull(probeFragmentLines,
+				"probeFragmentLines must not be null");
 		if (standardProbeCount < 0) {
 			throw new IllegalArgumentException(
 					"Negative standardProbeCount for " + className);
