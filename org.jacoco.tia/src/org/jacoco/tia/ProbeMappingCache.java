@@ -141,11 +141,6 @@ public final class ProbeMappingCache {
 		Objects.requireNonNull(filterPolicy, "filterPolicy must not be null");
 		Objects.requireNonNull(evidence, "evidence must not be null");
 
-		if (filterPolicy != FilterPolicy.STANDARD) {
-			return new ProbeMappingResult.Unavailable(
-					UnavailableReason.UNSUPPORTED_FILTER_POLICY,
-					"Filter policy " + filterPolicy + " is not supported");
-		}
 		if (evidence.layoutFingerprint() == null) {
 			return new ProbeMappingResult.Unavailable(
 					UnavailableReason.MISSING_LAYOUT_FINGERPRINT,

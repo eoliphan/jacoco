@@ -91,7 +91,7 @@ final class ClassProbeMapBuilder {
 			final long classId = CRC64.classId(originalClassBytes);
 			final ClassReader reader = safeClassReaderFor(originalClassBytes);
 			final LayoutAnalysis layout = analyzeLayout(reader, classId,
-					entryProbePolicy, false);
+					FilterPolicy.STANDARD, entryProbePolicy, false);
 			return layout.fingerprint;
 		} catch (final InstrumentedClassException e) {
 			throw new IllegalArgumentException(e.getMessage(), e);
@@ -115,7 +115,8 @@ final class ClassProbeMapBuilder {
 
 		final LayoutAnalysis analysis;
 		try {
-			analysis = analyzeLayout(reader, classId, entryProbePolicy, true);
+			analysis = analyzeLayout(reader, classId, filterPolicy,
+					entryProbePolicy, true);
 		} catch (final InstrumentedClassException e) {
 			return BuildOutcome.failure(
 					UnavailableReason.INSTRUMENTED_CLASS_BYTES, e.getMessage());
@@ -137,7 +138,8 @@ final class ClassProbeMapBuilder {
 	}
 
 	private static LayoutAnalysis analyzeLayout(final ClassReader reader,
-			final long classId, final EntryProbePolicy entryProbePolicy,
+			final long classId, final FilterPolicy filterPolicy,
+			final EntryProbePolicy entryProbePolicy,
 			final boolean computeMethodMap) {
 		final org.jacoco.core.internal.flow.EntryProbePolicy corePolicy = entryProbePolicy
 				.toCorePolicy();
@@ -155,7 +157,7 @@ final class ClassProbeMapBuilder {
 
 		final StaticClassVisitor visitor = new StaticClassVisitor(className,
 				standardProbeCount, entryProbeCount, skippedByAnalyzer,
-				computeMethodMap);
+				filterPolicy, computeMethodMap);
 		if (skippedByAnalyzer) {
 			reader.accept(visitor, ClassReader.SKIP_CODE);
 		} else {
@@ -422,12 +424,14 @@ final class ClassProbeMapBuilder {
 
 		StaticClassVisitor(final String className, final int standardProbeCount,
 				final int entryProbeCount, final boolean skippedByAnalyzer,
+				final FilterPolicy filterPolicy,
 				final boolean computeMethodMap) {
 			this.className = className;
 			this.standardProbeCount = standardProbeCount;
 			this.skippedByAnalyzer = skippedByAnalyzer;
 			this.computeMethodMap = computeMethodMap;
-			this.filter = computeMethodMap ? Filters.all() : Filters.NONE;
+			this.filter = computeMethodMap ? createFilter(filterPolicy)
+					: Filters.NONE;
 			this.standardMeanings = new ProbeMeaning[standardProbeCount];
 			this.tailMeanings = new ProbeMeaning[entryProbeCount];
 			this.standardProbeToMethod = new int[standardProbeCount];
@@ -437,6 +441,13 @@ final class ClassProbeMapBuilder {
 					: null;
 			this.tailProbeToMethod = new int[entryProbeCount];
 			Arrays.fill(this.tailProbeToMethod, -1);
+		}
+
+		private static IFilter createFilter(final FilterPolicy filterPolicy) {
+			return switch (filterPolicy) {
+			case STANDARD -> Filters.all();
+			case TIA_SAFE -> new TiaSafeFilter(Filters.all());
+			};
 		}
 
 		@Override

@@ -23,8 +23,10 @@ public enum FilterPolicy {
 	STANDARD,
 
 	/**
-	 * Retains generated-code evidence hidden by standard filters (reserved for
-	 * TIA-safe filter support).
+	 * Retains, by default, method and line evidence suppressed by
+	 * {@code RecordsFilter}, {@code EnumFilter} and
+	 * {@code AnnotationGeneratedFilter} while keeping all other upstream
+	 * filters active (ADR-0012).
 	 */
 	TIA_SAFE
 
