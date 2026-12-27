@@ -40,6 +40,7 @@
     <jcstress.version>0.16</jcstress.version>
     <pitest.version>1.31.1</pitest.version>
     <pitest-junit5.version>1.2.3</pitest-junit5.version>
+    <kotlin.version>2.4.21</kotlin.version>
     <tia.corpus.expectedBytecodeVersion></tia.corpus.expectedBytecodeVersion>
   </properties>
 
@@ -108,12 +109,34 @@
       <artifactId>jcstress-core</artifactId>
       <version>${jcstress.version}</version>
     </dependency>
+    <dependency>
+      <groupId>org.jetbrains.kotlin</groupId>
+      <artifactId>kotlin-stdlib</artifactId>
+      <version>${kotlin.version}</version>
+    </dependency>
   </dependencies>
 
   <build>
     <sourceDirectory>src</sourceDirectory>
 
     <plugins>
+      <plugin>
+        <groupId>org.jetbrains.kotlin</groupId>
+        <artifactId>kotlin-maven-plugin</artifactId>
+        <version>${kotlin.version}</version>
+        <executions>
+          <execution>
+            <id>compile</id>
+            <phase>process-sources</phase>
+            <goals>
+              <goal>compile</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <jvmTarget>21</jvmTarget>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
@@ -307,12 +330,13 @@
                 <param>*_jcstress</param>
                 <param>*_jcstress_*</param>
               </excludedClasses>
-              <!-- Exclude fuzz tests, ProbeMappingCacheTest, EntryProbeMappingTest, and ShadedAgentTiaSpiIntegrationTest from PIT minions: PIT's built-in DisableJacocoTransformer rewrites org.jacoco.core.instr.Instrumenter.instrument(byte[]) to a no-op, which breaks tests that assert on Instrumenter output. -->
+              <!-- Exclude fuzz tests, ProbeMappingCacheTest, EntryProbeMappingTest, ShadedAgentTiaSpiIntegrationTest, and AttributionCorpusIntegrationTest from PIT minions: PIT's built-in DisableJacocoTransformer rewrites org.jacoco.core.instr.Instrumenter.instrument(byte[]) to a no-op, and subprocess agent tests are not unit tests for PIT minions. -->
               <excludedTestClasses>
                 <param>org.jacoco.tia.fuzz.*</param>
                 <param>org.jacoco.tia.ProbeMappingCacheTest</param>
                 <param>org.jacoco.tia.EntryProbeMappingTest</param>
                 <param>org.jacoco.tia.ShadedAgentTiaSpiIntegrationTest</param>
+                <param>org.jacoco.tia.attribution.AttributionCorpusIntegrationTest</param>
               </excludedTestClasses>
               <!-- Untouched upstream ASM probe-access emitters on RuntimeData; covered by org.jacoco.core.test. -->
               <excludedMethods>

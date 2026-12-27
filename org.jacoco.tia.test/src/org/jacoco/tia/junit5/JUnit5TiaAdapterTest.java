@@ -728,20 +728,79 @@ class JUnit5TiaAdapterTest {
 	}
 
 	@Test
-	void class_evidence_merge_unions_hits_and_tracks_entry_availability() {
+	void class_evidence_merge_unions_hits_fragments_and_tracks_entry_availability() {
 		final ClassIdentity id = new ClassIdentity(42L, "com/example/Foo");
 		final MethodId m1 = new MethodId("a", "()V");
 		final MethodId m2 = new MethodId("b", "()V");
 		final ClassEvidence first = new ClassEvidence(id, Set.of(m1),
-				Set.of(10), Set.of(m1), true);
-		final ClassEvidence second = new ClassEvidence(id, Set.of(m2),
-				Set.of(20), Set.of(), false);
+				Set.of(10), Map.of("com/example/CalleeKt", Set.of(100)),
+				Set.of(m1), true);
+		final ClassEvidence second = new ClassEvidence(
+				id, Set.of(m2), Set.of(20), Map.of("com/example/CalleeKt",
+						Set.of(101), "com/example/OtherKt", Set.of(200)),
+				Set.of(), false);
 
 		final ClassEvidence merged = first.merge(second);
 		assertEquals(Set.of(m1, m2), merged.hitMethods());
 		assertEquals(Set.of(10, 20), merged.hitLines());
+		assertEquals(
+				Map.of("com/example/CalleeKt", Set.of(100, 101),
+						"com/example/OtherKt", Set.of(200)),
+				merged.hitFragments());
 		assertEquals(Set.of(m1), merged.enteredMethods());
 		assertFalse(merged.entryEvidenceAvailable());
+
+		final ClassEvidence fragmentOnly = new ClassEvidence(id, Set.of(),
+				Set.of(), Map.of("com/example/CalleeKt", Set.of(42)), Set.of(),
+				false);
+		assertTrue(fragmentOnly.hasHits());
+		assertEquals(Map.of("com/example/CalleeKt", Set.of(42)),
+				fragmentOnly.merge(new ClassEvidence(id, Set.of(), Set.of(),
+						Set.of(), false)).hitFragments());
+		assertEquals(Map.of("com/example/CalleeKt", Set.of(42)),
+				new ClassEvidence(id, Set.of(), Set.of(), Set.of(), false)
+						.merge(fragmentOnly).hitFragments());
+
+		// Validation checks on hitFragments
+		assertThrows(NullPointerException.class, () -> new ClassEvidence(id,
+				Set.of(), Set.of(), null, Set.of(), false));
+		assertThrows(IllegalArgumentException.class, () -> new ClassEvidence(id,
+				Set.of(), Set.of(), Map.of("", Set.of(1)), Set.of(), false));
+		assertThrows(IllegalArgumentException.class,
+				() -> new ClassEvidence(id, Set.of(), Set.of(),
+						Map.of("com/example/CalleeKt", Set.of()), Set.of(),
+						false));
+		assertThrows(IllegalArgumentException.class,
+				() -> new ClassEvidence(id, Set.of(), Set.of(),
+						Map.of("com/example/CalleeKt", Set.of(-1)), Set.of(),
+						false));
+
+		// AttemptEvidence and InvocationEvidence propagate hitFragments
+		final TiaCollectionOutcome completeOutcome = makeOutcome(
+				TiaCollectionRequest.quiescent(TiaUncertaintyScope.INVOCATION),
+				TiaCollectionStatus.COMPLETE, TiaDeliveryOutcome.DELIVERED,
+				TiaEvidenceCompleteness.COMPLETE, null);
+		final AttemptEvidence att1 = new AttemptEvidence("r", "inv", "att-1", 1,
+				TestAttemptOutcome.FAILED, TiaEvidenceCompleteness.COMPLETE,
+				null, completeOutcome, Map.of(id, first), List.of());
+		final AttemptEvidence att2 = new AttemptEvidence("r", "inv", "att-2", 2,
+				TestAttemptOutcome.SUCCESSFUL, TiaEvidenceCompleteness.COMPLETE,
+				null, completeOutcome, Map.of(id, second), List.of());
+		assertEquals(Set.of(100), att1.hitFragments("com/example/CalleeKt"));
+		assertEquals(Set.of(), att1.hitFragments("com/example/MissingKt"));
+		assertEquals(Map.of("com/example/CalleeKt", Set.of(100)),
+				att1.hitFragmentsByClass());
+
+		final InvocationEvidence inv = InvocationEvidence.fromAttempts("r",
+				"inv", "d", List.of(att1, att2));
+		assertEquals(Set.of(100, 101),
+				inv.hitFragments("com/example/CalleeKt"));
+		assertEquals(Set.of(200), inv.hitFragments("com/example/OtherKt"));
+		assertEquals(Set.of(), inv.hitFragments("com/example/MissingKt"));
+		assertEquals(
+				Map.of("com/example/CalleeKt", Set.of(100, 101),
+						"com/example/OtherKt", Set.of(200)),
+				inv.hitFragmentsByClass());
 	}
 
 	private static void assertUnresolved(final JUnit5TiaAdapter adapter,
