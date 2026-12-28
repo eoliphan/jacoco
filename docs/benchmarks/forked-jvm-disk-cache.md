@@ -51,7 +51,7 @@ Build and verify the `-Ptia-fork` benchmark uber-JAR:
 Run the three suites sequentially on Temurin 21 (`1` warmup trial + `5` measured trials per configuration, `--entry-probes=true`, `--xmx=512m`):
 
 ```bash
-JAVA_21=/Users/ericholiphant/.local/share/mise/installs/java/temurin-21
+JAVA_21="${JAVA_21:?set JAVA_21 to the Temurin 21 JDK home}"
 
 for SUITE in startup-heavy service-medium integration-heavy; do
   "$JAVA_21/bin/java" -cp org.jacoco.benchmarks/target/benchmarks.jar \

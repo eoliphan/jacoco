@@ -407,6 +407,12 @@ public class ForkedJvmThroughputBenchmarkTest {
 			// expected
 		}
 		try {
+			ForkedJvmThroughputRunner.parseDiskCacheModes("none,");
+			fail("Expected IllegalArgumentException for trailing comma in disk cache modes");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
+		try {
 			new ForkedJvmThroughputRunner.RunSpec("invalid-disk-null",
 					ForkedJvmWorker.BenchmarkMode.TIA_SPI, 1, 4, 16, 1, 8, 0,
 					0L, 0, 1, false, false, false, "256m", null, null, null)
@@ -422,6 +428,16 @@ public class ForkedJvmThroughputBenchmarkTest {
 					ForkedJvmThroughputRunner.DiskCacheMode.COLD,
 					new File("/tmp/unused").toPath()).validate();
 			fail("Expected IllegalArgumentException for diskCacheDir on COLD");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
+		try {
+			new ForkedJvmThroughputRunner.RunSpec("invalid-disk-dir-none",
+					ForkedJvmWorker.BenchmarkMode.TIA_SPI, 1, 4, 16, 1, 8, 0,
+					0L, 0, 1, false, false, false, "256m", null,
+					ForkedJvmThroughputRunner.DiskCacheMode.NONE,
+					new File("/tmp/unused").toPath()).validate();
+			fail("Expected IllegalArgumentException for diskCacheDir on NONE");
 		} catch (final IllegalArgumentException expected) {
 			// expected
 		}

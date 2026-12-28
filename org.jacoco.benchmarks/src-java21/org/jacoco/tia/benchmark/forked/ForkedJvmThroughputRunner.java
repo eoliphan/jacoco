@@ -502,7 +502,7 @@ public final class ForkedJvmThroughputRunner {
 					"--disk-cache must specify at least one mode");
 		}
 		final Set<DiskCacheMode> unique = new LinkedHashSet<DiskCacheMode>();
-		for (final String part : raw.split(",")) {
+		for (final String part : raw.split(",", -1)) {
 			unique.add(DiskCacheMode.fromCliName(part.trim()));
 		}
 		return new ArrayList<DiskCacheMode>(unique);
@@ -607,6 +607,12 @@ public final class ForkedJvmThroughputRunner {
 				throw new IllegalArgumentException(
 						"Unknown CLI argument: " + arg);
 			}
+		}
+
+		if (explicitCacheDir != null
+				&& !diskCacheModes.contains(DiskCacheMode.WARM)) {
+			throw new IllegalArgumentException(
+					"--cache-dir requires --disk-cache to include warm");
 		}
 
 		final Path workDir = Files.createTempDirectory("jacoco-forked-matrix-");
