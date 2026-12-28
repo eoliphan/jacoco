@@ -9,6 +9,7 @@ Issue #12 (Candidate 1 opt-in in-JVM parallel probe isolation) **remains deferre
 This report measures how much cold mapping-build cost `#34` cross-fork disk caching recovers without changing runtime probe instrumentation.
 It does not approve, reject, or authorize implementation of #12.
 Explicit maintainer approval is required before any #12 work starts.
+For real-world Spring Boot and Kotlin validation and starter external selector verification, see [external-validation.md](external-validation.md).
 
 ## Key Findings (Non-Blocking)
 
