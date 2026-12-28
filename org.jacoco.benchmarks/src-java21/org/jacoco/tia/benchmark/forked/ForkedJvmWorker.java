@@ -143,7 +143,9 @@ public final class ForkedJvmWorker {
 						config.startupWaitMs);
 
 		final ProbeMappingCache cache = config.mode == BenchmarkMode.TIA_SPI
-				? new ProbeMappingCache()
+				? (config.cacheDir != null
+						? new ProbeMappingCache(config.cacheDir.toPath())
+						: new ProbeMappingCache())
 				: null;
 		final JUnit5TiaAdapterWrapper tiaWrapper;
 		final StockJacocoTestExecutionListener stockListener;
@@ -264,6 +266,9 @@ public final class ForkedJvmWorker {
 		long cacheBuilds = 0L;
 		long cacheHits = 0L;
 		long cacheStockFallbacks = 0L;
+		long cacheDiskHits = 0L;
+		long cacheDiskWrites = 0L;
+		long cacheDiskInvalidations = 0L;
 		long totalExecBytes = 0L;
 		final Map<String, String> evidenceDigestByTest = new TreeMap<String, String>();
 
@@ -319,10 +324,15 @@ public final class ForkedJvmWorker {
 			cacheBuilds = stats.builds();
 			cacheHits = stats.hits();
 			cacheStockFallbacks = stats.stockFallbacks();
-			if (unresolvedClasses > 0 || cacheStockFallbacks > 0L) {
-				throw new AssertionError(
-						"TIA_SPI had unresolvedClasses=" + unresolvedClasses
-								+ ", stockFallbacks=" + cacheStockFallbacks);
+			cacheDiskHits = stats.diskHits();
+			cacheDiskWrites = stats.diskWrites();
+			cacheDiskInvalidations = stats.diskInvalidations();
+			if (unresolvedClasses > 0 || cacheStockFallbacks > 0L
+					|| cacheDiskInvalidations > 0L) {
+				throw new AssertionError("TIA_SPI had unresolvedClasses="
+						+ unresolvedClasses + ", stockFallbacks="
+						+ cacheStockFallbacks + ", diskInvalidations="
+						+ cacheDiskInvalidations);
 			}
 			if (completeInvocations != expectedTests) {
 				throw new AssertionError("TIA_SPI expected " + expectedTests
@@ -400,6 +410,10 @@ public final class ForkedJvmWorker {
 		report.setProperty("cacheHits", Long.toString(cacheHits));
 		report.setProperty("cacheStockFallbacks",
 				Long.toString(cacheStockFallbacks));
+		report.setProperty("cacheDiskHits", Long.toString(cacheDiskHits));
+		report.setProperty("cacheDiskWrites", Long.toString(cacheDiskWrites));
+		report.setProperty("cacheDiskInvalidations",
+				Long.toString(cacheDiskInvalidations));
 		report.setProperty("totalExecBytes", Long.toString(totalExecBytes));
 		report.setProperty("totalAllocatedBytes",
 				Long.toString(totalAllocatedBytes));
@@ -651,6 +665,7 @@ public final class ForkedJvmWorker {
 		final boolean entryProbes;
 		final boolean emitEvidenceDigest;
 		final File expectedAgentJar;
+		final File cacheDir;
 		final File reportFile;
 
 		private WorkerConfig(final BenchmarkMode mode, final String runId,
@@ -659,7 +674,7 @@ public final class ForkedJvmWorker {
 				final int modulesPerTest, final int startupCpuUnits,
 				final long startupWaitMs, final boolean entryProbes,
 				final boolean emitEvidenceDigest, final File expectedAgentJar,
-				final File reportFile) {
+				final File cacheDir, final File reportFile) {
 			this.mode = mode;
 			this.runId = runId;
 			this.forkIndex = forkIndex;
@@ -672,6 +687,7 @@ public final class ForkedJvmWorker {
 			this.entryProbes = entryProbes;
 			this.emitEvidenceDigest = emitEvidenceDigest;
 			this.expectedAgentJar = expectedAgentJar;
+			this.cacheDir = cacheDir;
 			this.reportFile = reportFile;
 		}
 
@@ -688,6 +704,7 @@ public final class ForkedJvmWorker {
 			boolean entryProbes = false;
 			boolean emitEvidenceDigest = false;
 			File expectedAgentJar = null;
+			File cacheDir = null;
 			File reportFile = null;
 
 			for (int i = 0; i < args.length; i++) {
@@ -739,6 +756,9 @@ public final class ForkedJvmWorker {
 				} else if (arg.startsWith("--expected-agent-jar=")) {
 					expectedAgentJar = new File(
 							arg.substring("--expected-agent-jar=".length()));
+				} else if (arg.startsWith("--cache-dir=")) {
+					final String raw = arg.substring("--cache-dir=".length());
+					cacheDir = raw.isEmpty() ? null : new File(raw);
 				} else if (arg.startsWith("--report-file=")) {
 					reportFile = new File(
 							arg.substring("--report-file=".length()));
@@ -753,7 +773,7 @@ public final class ForkedJvmWorker {
 			return new WorkerConfig(mode, runId, forkIndex, suiteIndices,
 					moduleCount, workUnits, modulesPerTest, startupCpuUnits,
 					startupWaitMs, entryProbes, emitEvidenceDigest,
-					expectedAgentJar, reportFile);
+					expectedAgentJar, cacheDir, reportFile);
 		}
 
 	}

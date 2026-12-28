@@ -19,8 +19,11 @@ import static org.junit.Assert.fail;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.jacoco.tia.benchmark.forked.app.SharedContextBootstrap;
 import org.jacoco.tia.benchmark.forked.app.WorkloadModule;
@@ -179,6 +182,145 @@ public class ForkedJvmThroughputBenchmarkTest {
 	}
 
 	@Test
+	public void disk_cache_warm_reuses_persisted_mappings_across_forks_without_entry_probes()
+			throws Exception {
+		verifyWarmDiskCacheAcrossForks(false);
+	}
+
+	@Test
+	public void disk_cache_warm_reuses_persisted_mappings_across_forks_with_entry_probes()
+			throws Exception {
+		verifyWarmDiskCacheAcrossForks(true);
+	}
+
+	private static void verifyWarmDiskCacheAcrossForks(
+			final boolean entryProbes) throws Exception {
+		final String suiteName = entryProbes ? "verify-disk-warm-entry"
+				: "verify-disk-warm";
+		final Path explicitCacheDir = Files
+				.createTempDirectory("jacoco-test-warm-cache-");
+		try {
+			final ForkedJvmThroughputRunner.RunSpec stockSpec = new ForkedJvmThroughputRunner.RunSpec(
+					suiteName, ForkedJvmWorker.BenchmarkMode.STOCK_JACOCO, 2, 4,
+					32, 1, 8, 250, 0L, 0, 1, entryProbes, true, true, "256m",
+					null);
+			final ForkedJvmThroughputRunner.ConfigSummary stock = ForkedJvmThroughputRunner
+					.runConfiguration(stockSpec);
+
+			// warmupTrials=0 exercises the explicit 1-fork pre-warm pass before
+			// the measured 2-fork trial.
+			final ForkedJvmThroughputRunner.RunSpec warmSpec = new ForkedJvmThroughputRunner.RunSpec(
+					suiteName, ForkedJvmWorker.BenchmarkMode.TIA_SPI, 2, 4, 32,
+					1, 8, 250, 0L, 0, 1, entryProbes, true, true, "256m", null,
+					ForkedJvmThroughputRunner.DiskCacheMode.WARM,
+					explicitCacheDir);
+			final ForkedJvmThroughputRunner.ConfigSummary warm = ForkedJvmThroughputRunner
+					.runConfiguration(warmSpec);
+
+			assertEquals(1, warm.trials.size());
+			assertEquals(60, warm.trials.get(0).totalTestsExecuted());
+			long enteredMethods = 0L;
+			for (final ForkedJvmThroughputRunner.ForkResult f : warm.trials
+					.get(0).forks) {
+				assertEquals("jacocoagent.jar", f.verifiedAgentSource);
+				assertEquals(0, f.unresolvedClasses);
+				assertEquals(0L, f.cacheStockFallbacks);
+				assertEquals(0L, f.cacheDiskInvalidations);
+				assertEquals("Expected zero cache builds on warm measured fork",
+						0L, f.cacheBuilds);
+				assertEquals("Expected zero disk writes on warm measured fork",
+						0L, f.cacheDiskWrites);
+				assertTrue("Expected cacheDiskHits > 0 on every warm fork",
+						f.cacheDiskHits > 0L);
+				assertTrue("Expected cacheHits >= cacheDiskHits on warm fork",
+						f.cacheHits >= f.cacheDiskHits);
+				enteredMethods += f.totalEnteredMethods;
+			}
+			assertEquals(0.0, warm.meanSumCacheBuilds(), 0.0);
+			assertEquals(0.0, warm.meanSumCacheDiskWrites(), 0.0);
+			assertEquals(0.0, warm.meanSumCacheDiskInvalidations(), 0.0);
+			assertTrue(warm.meanSumCacheDiskHits() > 0.0);
+			assertTrue(warm.toCsvLine().startsWith("TIA_SPI | warm | 2 |"));
+
+			if (entryProbes) {
+				assertTrue("Expected entered methods > 0 when entryProbes=true",
+						enteredMethods > 0L);
+			} else {
+				assertEquals(0L, enteredMethods);
+			}
+
+			// Explicit --cache-dir must remain populated with .jpm files.
+			final long jpmCount;
+			try (Stream<Path> walk = Files.walk(explicitCacheDir)) {
+				jpmCount = walk.filter(p -> Files.isRegularFile(p)
+						&& p.toString().endsWith(".jpm")).count();
+			}
+			assertTrue("Expected persisted .jpm files in explicit cache dir",
+					jpmCount > 0L);
+
+			// Bit-for-bit per-test SHA-256 parity with STOCK_JACOCO.
+			final Map<String, String> stockDigests = stock.trials.get(0)
+					.mergedEvidenceDigests();
+			final Map<String, String> warmDigests = warm.trials.get(0)
+					.mergedEvidenceDigests();
+			assertEquals(60, stockDigests.size());
+			assertEquals(
+					"Warm disk-cache TIA_SPI evidence must match STOCK_JACOCO bit-for-bit",
+					stockDigests, warmDigests);
+		} finally {
+			deleteRecursively(explicitCacheDir.toFile());
+		}
+	}
+
+	@Test
+	public void disk_cache_cold_persists_mappings_and_matches_stock_parity_with_entry_probes()
+			throws Exception {
+		final ForkedJvmThroughputRunner.RunSpec stockSpec = new ForkedJvmThroughputRunner.RunSpec(
+				"verify-disk-cold-entry",
+				ForkedJvmWorker.BenchmarkMode.STOCK_JACOCO, 2, 4, 32, 1, 8, 250,
+				0L, 0, 1, true, true, true, "256m", null);
+		final ForkedJvmThroughputRunner.ConfigSummary stock = ForkedJvmThroughputRunner
+				.runConfiguration(stockSpec);
+
+		final ForkedJvmThroughputRunner.RunSpec coldSpec = new ForkedJvmThroughputRunner.RunSpec(
+				"verify-disk-cold-entry", ForkedJvmWorker.BenchmarkMode.TIA_SPI,
+				2, 4, 32, 1, 8, 250, 0L, 0, 1, true, true, true, "256m", null,
+				ForkedJvmThroughputRunner.DiskCacheMode.COLD, null);
+		final ForkedJvmThroughputRunner.ConfigSummary cold = ForkedJvmThroughputRunner
+				.runConfiguration(coldSpec);
+
+		assertEquals(1, cold.trials.size());
+		assertEquals(60, cold.trials.get(0).totalTestsExecuted());
+		long totalDiskWrites = 0L;
+		long totalEnteredMethods = 0L;
+		for (final ForkedJvmThroughputRunner.ForkResult f : cold.trials
+				.get(0).forks) {
+			assertEquals("jacocoagent.jar", f.verifiedAgentSource);
+			assertEquals(0, f.unresolvedClasses);
+			assertEquals(0L, f.cacheStockFallbacks);
+			assertEquals(0L, f.cacheDiskInvalidations);
+			totalDiskWrites += f.cacheDiskWrites;
+			totalEnteredMethods += f.totalEnteredMethods;
+		}
+		assertTrue("Expected cacheDiskWrites > 0 across cold-cache forks",
+				totalDiskWrites > 0L);
+		assertTrue("Expected entered methods > 0 when entryProbes=true",
+				totalEnteredMethods > 0L);
+		assertTrue(cold.meanSumCacheDiskWrites() > 0.0);
+		assertEquals(0.0, cold.meanSumCacheDiskInvalidations(), 0.0);
+		assertTrue(cold.toCsvLine().startsWith("TIA_SPI | cold | 2 |"));
+
+		final Map<String, String> stockDigests = stock.trials.get(0)
+				.mergedEvidenceDigests();
+		final Map<String, String> coldDigests = cold.trials.get(0)
+				.mergedEvidenceDigests();
+		assertEquals(60, stockDigests.size());
+		assertEquals(
+				"Cold disk-cache TIA_SPI evidence must match STOCK_JACOCO bit-for-bit",
+				stockDigests, coldDigests);
+	}
+
+	@Test
 	public void shared_heavy_startup_is_measured_separately_across_forks()
 			throws Exception {
 		verifySharedHeavyStartup(false);
@@ -239,6 +381,51 @@ public class ForkedJvmThroughputBenchmarkTest {
 					.fromCliName(preset.cliName));
 		}
 
+		for (final ForkedJvmThroughputRunner.DiskCacheMode mode : ForkedJvmThroughputRunner.DiskCacheMode
+				.values()) {
+			assertEquals(mode, ForkedJvmThroughputRunner.DiskCacheMode
+					.fromCliName(mode.cliName));
+			assertEquals(mode, ForkedJvmThroughputRunner.DiskCacheMode
+					.fromCliName(mode.name()));
+		}
+		assertEquals(
+				Arrays.asList(ForkedJvmThroughputRunner.DiskCacheMode.NONE,
+						ForkedJvmThroughputRunner.DiskCacheMode.COLD,
+						ForkedJvmThroughputRunner.DiskCacheMode.WARM),
+				ForkedJvmThroughputRunner
+						.parseDiskCacheModes("none, cold, warm, cold"));
+		try {
+			ForkedJvmThroughputRunner.DiskCacheMode.fromCliName("unknown");
+			fail("Expected IllegalArgumentException for unknown disk cache mode");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
+		try {
+			ForkedJvmThroughputRunner.parseDiskCacheModes("   ");
+			fail("Expected IllegalArgumentException for empty disk cache modes");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
+		try {
+			new ForkedJvmThroughputRunner.RunSpec("invalid-disk-null",
+					ForkedJvmWorker.BenchmarkMode.TIA_SPI, 1, 4, 16, 1, 8, 0,
+					0L, 0, 1, false, false, false, "256m", null, null, null)
+					.validate();
+			fail("Expected IllegalArgumentException for null diskCacheMode");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
+		try {
+			new ForkedJvmThroughputRunner.RunSpec("invalid-disk-dir",
+					ForkedJvmWorker.BenchmarkMode.TIA_SPI, 1, 4, 16, 1, 8, 0,
+					0L, 0, 1, false, false, false, "256m", null,
+					ForkedJvmThroughputRunner.DiskCacheMode.COLD,
+					new File("/tmp/unused").toPath()).validate();
+			fail("Expected IllegalArgumentException for diskCacheDir on COLD");
+		} catch (final IllegalArgumentException expected) {
+			// expected
+		}
+
 		final String filteredCp = ForkedJvmThroughputRunner.buildChildClasspath(
 				"/a/org.jacoco.agent.rt/target/classes" + File.pathSeparator
 						+ "/b/benchmarks.jar",
@@ -285,6 +472,19 @@ public class ForkedJvmThroughputBenchmarkTest {
 		} catch (final IllegalArgumentException expected) {
 			// expected
 		}
+	}
+
+	private static void deleteRecursively(final File file) {
+		if (file == null || !file.exists()) {
+			return;
+		}
+		final File[] children = file.listFiles();
+		if (children != null) {
+			for (int i = 0; i < children.length; i++) {
+				deleteRecursively(children[i]);
+			}
+		}
+		file.delete();
 	}
 
 }

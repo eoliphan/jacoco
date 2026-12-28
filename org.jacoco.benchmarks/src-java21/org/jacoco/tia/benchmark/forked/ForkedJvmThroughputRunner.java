@@ -22,14 +22,17 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -77,6 +80,34 @@ public final class ForkedJvmThroughputRunner {
 			3.674, 3.659, 3.646 };
 
 	private ForkedJvmThroughputRunner() {
+	}
+
+	/**
+	 * Disk cache reuse mode for {@code ProbeMappingCache} across forked JVMs.
+	 */
+	public enum DiskCacheMode {
+
+		NONE("none"), COLD("cold"), WARM("warm");
+
+		public final String cliName;
+
+		DiskCacheMode(final String cliName) {
+			this.cliName = cliName;
+		}
+
+		public static DiskCacheMode fromCliName(final String name) {
+			if (name != null) {
+				for (final DiskCacheMode mode : values()) {
+					if (mode.cliName.equalsIgnoreCase(name)
+							|| mode.name().equalsIgnoreCase(name)) {
+						return mode;
+					}
+				}
+			}
+			throw new IllegalArgumentException(
+					"Unknown disk cache mode: " + name);
+		}
+
 	}
 
 	/**
@@ -176,23 +207,81 @@ public final class ForkedJvmThroughputRunner {
 			final SyntheticServiceJarBuilder.BuildSummary sutSummary)
 			throws Exception {
 		spec.validate();
-		for (int w = 0; w < spec.warmupTrials; w++) {
-			executeSingleTrial(spec, workDir, agentJar, sutSummary.jarFile,
-					"warmup-" + w);
+		final boolean useDiskCache = spec.mode == ForkedJvmWorker.BenchmarkMode.TIA_SPI
+				&& spec.diskCacheMode != DiskCacheMode.NONE;
+		Path sharedWarmDir = null;
+		boolean ownedWarmDir = false;
+		try {
+			if (useDiskCache && spec.diskCacheMode == DiskCacheMode.WARM) {
+				if (spec.diskCacheDir != null) {
+					sharedWarmDir = spec.diskCacheDir.toAbsolutePath()
+							.normalize();
+					Files.createDirectories(sharedWarmDir);
+				} else {
+					sharedWarmDir = Files.createTempDirectory(workDir,
+							"jpm-warm-");
+					ownedWarmDir = true;
+				}
+			}
+
+			if (useDiskCache && spec.diskCacheMode == DiskCacheMode.WARM
+					&& spec.warmupTrials == 0) {
+				final RunSpec prewarmSpec = new RunSpec(spec.suiteName,
+						spec.mode, 1, spec.suiteClassCount, spec.moduleCount,
+						spec.workUnits, spec.modulesPerTest,
+						spec.startupCpuUnits, spec.startupWaitMs, 0, 1,
+						spec.entryProbes, false, spec.verifyAll, spec.xmx,
+						spec.javaHome, DiskCacheMode.WARM, sharedWarmDir);
+				executeSingleTrial(prewarmSpec, workDir, agentJar,
+						sutSummary.jarFile, "prewarm-0", sharedWarmDir);
+			}
+
+			for (int w = 0; w < spec.warmupTrials; w++) {
+				executeTrialWithDiskCacheMode(spec, workDir, agentJar,
+						sutSummary.jarFile, "warmup-" + w, useDiskCache,
+						sharedWarmDir);
+			}
+			final List<TrialResult> measured = new ArrayList<TrialResult>(
+					spec.measuredTrials);
+			for (int t = 0; t < spec.measuredTrials; t++) {
+				measured.add(executeTrialWithDiskCacheMode(spec, workDir,
+						agentJar, sutSummary.jarFile, "trial-" + t,
+						useDiskCache, sharedWarmDir));
+			}
+			return new ConfigSummary(spec, sutSummary.classCount,
+					sutSummary.totalBytes, measured);
+		} finally {
+			if (ownedWarmDir && sharedWarmDir != null) {
+				deleteRecursively(sharedWarmDir.toFile());
+			}
 		}
-		final List<TrialResult> measured = new ArrayList<TrialResult>(
-				spec.measuredTrials);
-		for (int t = 0; t < spec.measuredTrials; t++) {
-			measured.add(executeSingleTrial(spec, workDir, agentJar,
-					sutSummary.jarFile, "trial-" + t));
+	}
+
+	private static TrialResult executeTrialWithDiskCacheMode(final RunSpec spec,
+			final Path workDir, final File agentJar, final File sutJar,
+			final String trialTag, final boolean useDiskCache,
+			final Path sharedWarmDir) throws Exception {
+		if (!useDiskCache) {
+			return executeSingleTrial(spec, workDir, agentJar, sutJar, trialTag,
+					null);
 		}
-		return new ConfigSummary(spec, sutSummary.classCount,
-				sutSummary.totalBytes, measured);
+		if (spec.diskCacheMode == DiskCacheMode.WARM) {
+			return executeSingleTrial(spec, workDir, agentJar, sutJar, trialTag,
+					sharedWarmDir);
+		}
+		final Path coldDir = Files.createTempDirectory(workDir,
+				"jpm-cold-" + trialTag + "-");
+		try {
+			return executeSingleTrial(spec, workDir, agentJar, sutJar, trialTag,
+					coldDir);
+		} finally {
+			deleteRecursively(coldDir.toFile());
+		}
 	}
 
 	private static TrialResult executeSingleTrial(final RunSpec spec,
 			final Path workDir, final File agentJar, final File sutJar,
-			final String trialTag) throws Exception {
+			final String trialTag, final Path cacheDir) throws Exception {
 		final List<List<Integer>> partitions = partitionSuites(
 				spec.suiteClassCount, spec.forkCount);
 		final String javaBin = resolveJavaBinary(spec.javaHome);
@@ -208,13 +297,15 @@ public final class ForkedJvmThroughputRunner {
 			final int forkIndex = f;
 			final List<Integer> forkSuites = partitions.get(f);
 			final File reportFile = new File(workDir.toFile(),
-					spec.suiteName + "-" + spec.mode.name() + "-f"
-							+ spec.forkCount + "-" + trialTag + "-fork"
-							+ forkIndex + ".properties");
+					spec.suiteName + "-" + spec.mode.name() + "-"
+							+ spec.diskCacheMode.cliName + "-f" + spec.forkCount
+							+ "-" + trialTag + "-fork" + forkIndex
+							+ ".properties");
 			tasks.add(new Callable<ForkResult>() {
 				public ForkResult call() throws Exception {
 					return launchFork(javaBin, childClasspath, agentJar, spec,
-							forkIndex, forkSuites, reportFile, trialTag);
+							forkIndex, forkSuites, reportFile, trialTag,
+							cacheDir);
 				}
 			});
 		}
@@ -238,7 +329,7 @@ public final class ForkedJvmThroughputRunner {
 			final String childClasspath, final File agentJar,
 			final RunSpec spec, final int forkIndex,
 			final List<Integer> forkSuites, final File reportFile,
-			final String trialTag) throws Exception {
+			final String trialTag, final Path cacheDir) throws Exception {
 		final List<String> cmd = new ArrayList<String>();
 		cmd.add(javaBin);
 		if (spec.xmx != null && !spec.xmx.isEmpty()) {
@@ -272,6 +363,10 @@ public final class ForkedJvmThroughputRunner {
 		cmd.add("--emit-evidence-digest=" + spec.emitEvidenceDigest);
 		if (spec.mode != ForkedJvmWorker.BenchmarkMode.BASELINE) {
 			cmd.add("--expected-agent-jar=" + agentJar.getAbsolutePath());
+		}
+		if (cacheDir != null
+				&& spec.mode == ForkedJvmWorker.BenchmarkMode.TIA_SPI) {
+			cmd.add("--cache-dir=" + cacheDir.toAbsolutePath());
 		}
 		cmd.add("--report-file=" + reportFile.getAbsolutePath());
 
@@ -401,6 +496,29 @@ public final class ForkedJvmThroughputRunner {
 		return df < T_CRIT_999.length ? T_CRIT_999[df] : 3.291;
 	}
 
+	static List<DiskCacheMode> parseDiskCacheModes(final String raw) {
+		if (raw == null || raw.trim().isEmpty()) {
+			throw new IllegalArgumentException(
+					"--disk-cache must specify at least one mode");
+		}
+		final Set<DiskCacheMode> unique = new LinkedHashSet<DiskCacheMode>();
+		for (final String part : raw.split(",")) {
+			unique.add(DiskCacheMode.fromCliName(part.trim()));
+		}
+		return new ArrayList<DiskCacheMode>(unique);
+	}
+
+	private static String joinDiskCacheModes(final List<DiskCacheMode> modes) {
+		final StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < modes.size(); i++) {
+			if (i > 0) {
+				sb.append(',');
+			}
+			sb.append(modes.get(i).cliName);
+		}
+		return sb.toString();
+	}
+
 	/**
 	 * Command-line entry point for reproducible forked-JVM throughput
 	 * measurements.
@@ -408,6 +526,7 @@ public final class ForkedJvmThroughputRunner {
 	 * @param args
 	 *            CLI flags: {@code --suites=unit-fast,service-medium,...},
 	 *            {@code --modes=BASELINE,STOCK_JACOCO,TIA_SPI},
+	 *            {@code --disk-cache=none,cold,warm}, {@code --cache-dir=...},
 	 *            {@code --forks=1,2,4,8}, {@code --warmup-trials=1},
 	 *            {@code --trials=5}, {@code --entry-probes=false|true},
 	 *            {@code --xmx=512m}, {@code --java-home=...}, {@code --matrix}
@@ -422,6 +541,9 @@ public final class ForkedJvmThroughputRunner {
 				Arrays.asList(ForkedJvmWorker.BenchmarkMode.BASELINE,
 						ForkedJvmWorker.BenchmarkMode.STOCK_JACOCO,
 						ForkedJvmWorker.BenchmarkMode.TIA_SPI));
+		List<DiskCacheMode> diskCacheModes = new ArrayList<DiskCacheMode>(
+				Collections.singletonList(DiskCacheMode.NONE));
+		Path explicitCacheDir = null;
 		List<Integer> forkCounts = new ArrayList<Integer>(
 				Arrays.asList(Integer.valueOf(1), Integer.valueOf(2),
 						Integer.valueOf(4), Integer.valueOf(8)));
@@ -452,6 +574,16 @@ public final class ForkedJvmThroughputRunner {
 					modes.add(ForkedJvmWorker.BenchmarkMode
 							.valueOf(part.trim().toUpperCase(Locale.ROOT)));
 				}
+			} else if (arg.startsWith("--disk-cache=")) {
+				diskCacheModes = parseDiskCacheModes(
+						arg.substring("--disk-cache=".length()));
+			} else if (arg.startsWith("--cache-dir=")) {
+				final String rawDir = arg.substring("--cache-dir=".length());
+				if (rawDir.isEmpty()) {
+					throw new IllegalArgumentException(
+							"--cache-dir must not be empty");
+				}
+				explicitCacheDir = Paths.get(rawDir);
 			} else if (arg.startsWith("--forks=")) {
 				forkCounts = new ArrayList<Integer>();
 				for (final String part : arg.substring("--forks=".length())
@@ -493,12 +625,14 @@ public final class ForkedJvmThroughputRunner {
 
 			System.out.printf(Locale.ROOT,
 					"=== Forked-JVM End-to-End Throughput Benchmark ===%n"
-							+ "JVM: %s (%s) | CPUs: %d | entryProbes=%s | warmup=%d | trials=%d | Xmx=%s%n"
+							+ "JVM: %s (%s) | CPUs: %d | entryProbes=%s | diskCache=%s | warmup=%d | trials=%d | Xmx=%s%n"
 							+ "Synthetic SUT: %d classes, %,d B (%.1f B/class)%n%n",
 					System.getProperty("java.runtime.version"),
 					System.getProperty("java.vm.name"),
 					Integer.valueOf(Runtime.getRuntime().availableProcessors()),
-					Boolean.valueOf(entryProbes), Integer.valueOf(warmupTrials),
+					Boolean.valueOf(entryProbes),
+					joinDiskCacheModes(diskCacheModes),
+					Integer.valueOf(warmupTrials),
 					Integer.valueOf(measuredTrials), xmx,
 					Integer.valueOf(sutSummary.classCount),
 					Long.valueOf(sutSummary.totalBytes),
@@ -509,28 +643,41 @@ public final class ForkedJvmThroughputRunner {
 				System.out.printf(Locale.ROOT, ">>> Suite: %s (%s)%n",
 						preset.cliName, preset.description);
 				System.out.println(
-						"mode | forks | wallMs_mean | wallMs_ci95 | wallMs_ci999 | wallMs_sd | tests_per_s | boot_maxMs | load_maxMs | startup_maxMs | startup_sumMs | startup_cpuMs | startup_waitMs | startup_drainMs | exec_maxMs | cov_maxMs | cov_sumMs | alloc_sumMiB | gc_sumMs | cache_builds | cache_hits");
+						"mode | disk_cache | forks | wallMs_mean | wallMs_ci95 | wallMs_ci999 | wallMs_sd | tests_per_s | boot_maxMs | load_maxMs | startup_maxMs | startup_sumMs | startup_cpuMs | startup_waitMs | startup_drainMs | exec_maxMs | cov_maxMs | cov_sumMs | alloc_sumMiB | gc_sumMs | cache_builds | cache_hits | disk_hits | disk_writes | disk_inv");
 
 				final Map<String, ConfigSummary> suiteResults = new LinkedHashMap<String, ConfigSummary>();
 				for (int f = 0; f < forkCounts.size(); f++) {
 					final int forks = forkCounts.get(f).intValue();
 					for (int m = 0; m < modes.size(); m++) {
 						final ForkedJvmWorker.BenchmarkMode mode = modes.get(m);
-						final RunSpec spec = new RunSpec(preset.cliName, mode,
-								forks, preset.suiteClassCount,
-								preset.moduleCount, preset.workUnits,
-								preset.modulesPerTest, preset.startupCpuUnits,
-								preset.startupWaitMs, warmupTrials,
-								measuredTrials, entryProbes, false, false, xmx,
-								javaHome);
-						final ConfigSummary summary = runConfigurationWithArtifacts(
-								spec, workDir, agentJar, sutSummary);
-						suiteResults.put(mode.name() + ":" + forks, summary);
-						System.out.println(summary.toCsvLine());
-						System.out.flush();
+						final List<DiskCacheMode> effectiveDiskModes = mode == ForkedJvmWorker.BenchmarkMode.TIA_SPI
+								? diskCacheModes
+								: Collections.singletonList(DiskCacheMode.NONE);
+						for (int d = 0; d < effectiveDiskModes.size(); d++) {
+							final DiskCacheMode diskMode = effectiveDiskModes
+									.get(d);
+							final Path cacheDir = diskMode == DiskCacheMode.WARM
+									? explicitCacheDir
+									: null;
+							final RunSpec spec = new RunSpec(preset.cliName,
+									mode, forks, preset.suiteClassCount,
+									preset.moduleCount, preset.workUnits,
+									preset.modulesPerTest,
+									preset.startupCpuUnits,
+									preset.startupWaitMs, warmupTrials,
+									measuredTrials, entryProbes, false, false,
+									xmx, javaHome, diskMode, cacheDir);
+							final ConfigSummary summary = runConfigurationWithArtifacts(
+									spec, workDir, agentJar, sutSummary);
+							suiteResults.put(mode.name() + ":"
+									+ diskMode.cliName + ":" + forks, summary);
+							System.out.println(summary.toCsvLine());
+							System.out.flush();
+						}
 					}
 				}
-				printSuiteComparison(preset, forkCounts, suiteResults);
+				printSuiteComparison(preset, forkCounts, diskCacheModes,
+						suiteResults);
 				System.out.println();
 			}
 		} finally {
@@ -540,6 +687,7 @@ public final class ForkedJvmThroughputRunner {
 
 	private static void printSuiteComparison(final SuitePreset preset,
 			final List<Integer> forkCounts,
+			final List<DiskCacheMode> diskCacheModes,
 			final Map<String, ConfigSummary> suiteResults) {
 		System.out.printf(Locale.ROOT,
 				"--- Summary comparison (%s, %d tests) ---%n", preset.cliName,
@@ -547,38 +695,49 @@ public final class ForkedJvmThroughputRunner {
 						* ForkedBenchmarkSuites.TESTS_PER_SUITE_CLASS));
 		for (int f = 0; f < forkCounts.size(); f++) {
 			final int forks = forkCounts.get(f).intValue();
-			final ConfigSummary base = suiteResults.get("BASELINE:" + forks);
+			final ConfigSummary base = suiteResults
+					.get("BASELINE:none:" + forks);
 			final ConfigSummary stock = suiteResults
-					.get("STOCK_JACOCO:" + forks);
-			final ConfigSummary tia = suiteResults.get("TIA_SPI:" + forks);
-			final ConfigSummary tia1 = suiteResults.get("TIA_SPI:1");
-			if (base != null && stock != null && tia != null) {
-				final double tiaVsBasePct = 100.0
-						* (tia.meanWallMs() - base.meanWallMs())
-						/ base.meanWallMs();
-				final double stockVsBasePct = 100.0
-						* (stock.meanWallMs() - base.meanWallMs())
-						/ base.meanWallMs();
-				final double tiaVsStockSpeedup = stock.meanWallMs()
-						/ tia.meanWallMs();
-				final double forkScaling = tia1 != null
-						? tia1.meanWallMs() / tia.meanWallMs()
-						: Double.NaN;
-				final double startupSharePct = 100.0
-						* tia.meanMaxForkSharedStartupTotalMs()
-						/ tia.meanWallMs();
-				System.out.printf(Locale.ROOT,
-						"  forks=%d: BASE=%.1fms | STOCK=%.1fms (%+.1f%% vs base) | TIA=%.1fms (%+.1f%% vs base, %.2fx vs stock, %.2fx vs 1-fork, startup=%.1f%% wall / %.1fms sum)%n",
-						Integer.valueOf(forks),
-						Double.valueOf(base.meanWallMs()),
-						Double.valueOf(stock.meanWallMs()),
-						Double.valueOf(stockVsBasePct),
-						Double.valueOf(tia.meanWallMs()),
-						Double.valueOf(tiaVsBasePct),
-						Double.valueOf(tiaVsStockSpeedup),
-						Double.valueOf(forkScaling),
-						Double.valueOf(startupSharePct),
-						Double.valueOf(tia.meanSumForkSharedStartupTotalMs()));
+					.get("STOCK_JACOCO:none:" + forks);
+			for (int d = 0; d < diskCacheModes.size(); d++) {
+				final DiskCacheMode diskMode = diskCacheModes.get(d);
+				final ConfigSummary tia = suiteResults
+						.get("TIA_SPI:" + diskMode.cliName + ":" + forks);
+				final ConfigSummary tia1 = suiteResults
+						.get("TIA_SPI:" + diskMode.cliName + ":1");
+				if (base != null && stock != null && tia != null) {
+					final double tiaVsBasePct = 100.0
+							* (tia.meanWallMs() - base.meanWallMs())
+							/ base.meanWallMs();
+					final double stockVsBasePct = 100.0
+							* (stock.meanWallMs() - base.meanWallMs())
+							/ base.meanWallMs();
+					final double tiaVsStockSpeedup = stock.meanWallMs()
+							/ tia.meanWallMs();
+					final double forkScaling = tia1 != null
+							? tia1.meanWallMs() / tia.meanWallMs()
+							: Double.NaN;
+					final double startupSharePct = 100.0
+							* tia.meanMaxForkSharedStartupTotalMs()
+							/ tia.meanWallMs();
+					System.out.printf(Locale.ROOT,
+							"  forks=%d disk=%s: BASE=%.1fms | STOCK=%.1fms (%+.1f%% vs base) | TIA=%.1fms (%+.1f%% vs base, %.2fx vs stock, %.2fx vs 1-fork, startup=%.1f%% wall / %.1fms sum, drain=%.1fms, diskHits=%.0f, diskWrites=%.0f)%n",
+							Integer.valueOf(forks), diskMode.cliName,
+							Double.valueOf(base.meanWallMs()),
+							Double.valueOf(stock.meanWallMs()),
+							Double.valueOf(stockVsBasePct),
+							Double.valueOf(tia.meanWallMs()),
+							Double.valueOf(tiaVsBasePct),
+							Double.valueOf(tiaVsStockSpeedup),
+							Double.valueOf(forkScaling),
+							Double.valueOf(startupSharePct),
+							Double.valueOf(
+									tia.meanSumForkSharedStartupTotalMs()),
+							Double.valueOf(
+									tia.meanMaxForkSharedStartupDrainMs()),
+							Double.valueOf(tia.meanSumCacheDiskHits()),
+							Double.valueOf(tia.meanSumCacheDiskWrites()));
+				}
 			}
 		}
 	}
@@ -604,6 +763,8 @@ public final class ForkedJvmThroughputRunner {
 		public final boolean verifyAll;
 		public final String xmx;
 		public final String javaHome;
+		public final DiskCacheMode diskCacheMode;
+		public final Path diskCacheDir;
 
 		public RunSpec(final String suiteName,
 				final ForkedJvmWorker.BenchmarkMode mode, final int forkCount,
@@ -614,6 +775,23 @@ public final class ForkedJvmThroughputRunner {
 				final boolean entryProbes, final boolean emitEvidenceDigest,
 				final boolean verifyAll, final String xmx,
 				final String javaHome) {
+			this(suiteName, mode, forkCount, suiteClassCount, moduleCount,
+					workUnits, modulesPerTest, startupCpuUnits, startupWaitMs,
+					warmupTrials, measuredTrials, entryProbes,
+					emitEvidenceDigest, verifyAll, xmx, javaHome,
+					DiskCacheMode.NONE, null);
+		}
+
+		public RunSpec(final String suiteName,
+				final ForkedJvmWorker.BenchmarkMode mode, final int forkCount,
+				final int suiteClassCount, final int moduleCount,
+				final int workUnits, final int modulesPerTest,
+				final int startupCpuUnits, final long startupWaitMs,
+				final int warmupTrials, final int measuredTrials,
+				final boolean entryProbes, final boolean emitEvidenceDigest,
+				final boolean verifyAll, final String xmx,
+				final String javaHome, final DiskCacheMode diskCacheMode,
+				final Path diskCacheDir) {
 			this.suiteName = suiteName;
 			this.mode = mode;
 			this.forkCount = forkCount;
@@ -630,6 +808,8 @@ public final class ForkedJvmThroughputRunner {
 			this.verifyAll = verifyAll;
 			this.xmx = xmx;
 			this.javaHome = javaHome;
+			this.diskCacheMode = diskCacheMode;
+			this.diskCacheDir = diskCacheDir;
 		}
 
 		void validate() {
@@ -680,6 +860,15 @@ public final class ForkedJvmThroughputRunner {
 				throw new IllegalArgumentException(
 						"measuredTrials must be positive: " + measuredTrials);
 			}
+			if (diskCacheMode == null) {
+				throw new IllegalArgumentException(
+						"diskCacheMode must not be null");
+			}
+			if (diskCacheDir != null && diskCacheMode != DiskCacheMode.WARM) {
+				throw new IllegalArgumentException(
+						"diskCacheDir is only supported for DiskCacheMode.WARM: "
+								+ diskCacheMode);
+			}
 		}
 
 	}
@@ -715,6 +904,9 @@ public final class ForkedJvmThroughputRunner {
 		public final long cacheBuilds;
 		public final long cacheHits;
 		public final long cacheStockFallbacks;
+		public final long cacheDiskHits;
+		public final long cacheDiskWrites;
+		public final long cacheDiskInvalidations;
 		public final long totalExecBytes;
 		public final long totalAllocatedBytes;
 		public final long gcCount;
@@ -737,8 +929,10 @@ public final class ForkedJvmThroughputRunner {
 				final long totalHitMethods, final long totalHitLines,
 				final long totalEnteredMethods, final long cacheBuilds,
 				final long cacheHits, final long cacheStockFallbacks,
-				final long totalExecBytes, final long totalAllocatedBytes,
-				final long gcCount, final long gcTimeMs,
+				final long cacheDiskHits, final long cacheDiskWrites,
+				final long cacheDiskInvalidations, final long totalExecBytes,
+				final long totalAllocatedBytes, final long gcCount,
+				final long gcTimeMs,
 				final Map<String, String> evidenceDigestByTest) {
 			this.forkIndex = forkIndex;
 			this.verifiedAgentSource = verifiedAgentSource;
@@ -766,6 +960,9 @@ public final class ForkedJvmThroughputRunner {
 			this.cacheBuilds = cacheBuilds;
 			this.cacheHits = cacheHits;
 			this.cacheStockFallbacks = cacheStockFallbacks;
+			this.cacheDiskHits = cacheDiskHits;
+			this.cacheDiskWrites = cacheDiskWrites;
+			this.cacheDiskInvalidations = cacheDiskInvalidations;
 			this.totalExecBytes = totalExecBytes;
 			this.totalAllocatedBytes = totalAllocatedBytes;
 			this.gcCount = gcCount;
@@ -820,6 +1017,10 @@ public final class ForkedJvmThroughputRunner {
 					Long.parseLong(p.getProperty("cacheBuilds")),
 					Long.parseLong(p.getProperty("cacheHits")),
 					Long.parseLong(p.getProperty("cacheStockFallbacks")),
+					Long.parseLong(p.getProperty("cacheDiskHits", "0")),
+					Long.parseLong(p.getProperty("cacheDiskWrites", "0")),
+					Long.parseLong(
+							p.getProperty("cacheDiskInvalidations", "0")),
 					Long.parseLong(p.getProperty("totalExecBytes")),
 					Long.parseLong(p.getProperty("totalAllocatedBytes")),
 					Long.parseLong(p.getProperty("gcCount")),
@@ -1054,6 +1255,30 @@ public final class ForkedJvmThroughputRunner {
 			});
 		}
 
+		public double meanSumCacheDiskHits() {
+			return meanSumNanos(new ForkMetric() {
+				public long value(final ForkResult f) {
+					return f.cacheDiskHits;
+				}
+			});
+		}
+
+		public double meanSumCacheDiskWrites() {
+			return meanSumNanos(new ForkMetric() {
+				public long value(final ForkResult f) {
+					return f.cacheDiskWrites;
+				}
+			});
+		}
+
+		public double meanSumCacheDiskInvalidations() {
+			return meanSumNanos(new ForkMetric() {
+				public long value(final ForkResult f) {
+					return f.cacheDiskInvalidations;
+				}
+			});
+		}
+
 		private double meanMaxNanos(final ForkMetric metric) {
 			double sum = 0.0;
 			for (int i = 0; i < trials.size(); i++) {
@@ -1083,8 +1308,9 @@ public final class ForkedJvmThroughputRunner {
 
 		String toCsvLine() {
 			return String.format(Locale.ROOT,
-					"%s | %d | %.2f | %.2f | %.2f | %.2f | %.2f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.2f | %.1f | %.0f | %.0f",
-					spec.mode.name(), Integer.valueOf(spec.forkCount),
+					"%s | %s | %d | %.2f | %.2f | %.2f | %.2f | %.2f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f | %.2f | %.1f | %.1f | %.1f | %.1f | %.1f | %.1f",
+					spec.mode.name(), spec.diskCacheMode.cliName,
+					Integer.valueOf(spec.forkCount),
 					Double.valueOf(meanWallMs()), Double.valueOf(ci95WallMs()),
 					Double.valueOf(ci999WallMs()),
 					Double.valueOf(stddevWallMs()),
@@ -1102,7 +1328,10 @@ public final class ForkedJvmThroughputRunner {
 					Double.valueOf(meanSumAllocatedMiB()),
 					Double.valueOf(meanSumGcMs()),
 					Double.valueOf(meanSumCacheBuilds()),
-					Double.valueOf(meanSumCacheHits()));
+					Double.valueOf(meanSumCacheHits()),
+					Double.valueOf(meanSumCacheDiskHits()),
+					Double.valueOf(meanSumCacheDiskWrites()),
+					Double.valueOf(meanSumCacheDiskInvalidations()));
 		}
 
 	}
