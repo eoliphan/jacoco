@@ -34,7 +34,7 @@ Selection policy:
 
 from __future__ import annotations
 
-import os
+import posixpath
 import sys
 from collections import defaultdict
 
@@ -77,12 +77,12 @@ def source_matches_class(source_file: str, vm_class_name: str) -> bool:
     norm_source = source_file.replace("\\", "/")
     norm_class = vm_class_name.replace("\\", "/")
 
-    src_dir, src_base = os.path.split(norm_source)
-    cls_dir, cls_base = os.path.split(norm_class)
+    src_dir, src_base = posixpath.split(norm_source)
+    cls_dir, cls_base = posixpath.split(norm_class)
     if src_dir and src_dir != cls_dir:
         return False
 
-    src_stem, _ = os.path.splitext(src_base)
+    src_stem, _ = posixpath.splitext(src_base)
     if not src_stem:
         return False
 
@@ -108,6 +108,12 @@ def main() -> int:
                 continue
             if raw_line.startswith("PROTOCOL="):
                 protocol = raw_line[len("PROTOCOL=") :].strip()
+                if protocol != EXPECTED_PROTOCOL:
+                    print(
+                        f"Unsupported PROTOCOL: {protocol!r} (expected {EXPECTED_PROTOCOL!r})",
+                        file=sys.stderr,
+                    )
+                    return 2
             elif raw_line.startswith("OP="):
                 op = raw_line[len("OP=") :].strip()
             elif raw_line.startswith("CHANGED_TARGET\t"):
@@ -172,14 +178,14 @@ def main() -> int:
         )
         return 2
 
+    if op not in ("VERSION", "SELECT"):
+        print(f"Unsupported OP: {op!r}", file=sys.stderr)
+        return 2
+
     print(f"VERSION={SELECTOR_VERSION}")
 
     if op == "VERSION":
         return 0
-
-    if op != "SELECT":
-        print(f"Unsupported OP: {op!r}", file=sys.stderr)
-        return 2
 
     selected: list[str] = []
     seen: set[str] = set()
