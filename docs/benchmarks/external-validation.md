@@ -1,9 +1,10 @@
 # External Selector Verification and Real-World Validation Report
 
-This report records two external validation efforts for JaCoCo Test Impact Analysis (TIA), referencing issues #12 and #53:
+This report records three external validation efforts for JaCoCo Test Impact Analysis (TIA), referencing issues #12 and #53:
 
 1. Live verification of the starter conservative external selector ([tia-starter-selector.py](../../scripts/tia-starter-selector.py)) against the declared Java and Kotlin mutation fixture corpus (`ExternalSelectorCorpusVerificationTest`).
-2. Real-world validation of JaCoCo TIA (`entryprobes=true` and `ProbeMappingDiskStore`) across three open-source Spring Boot and Kotlin repositories under `-Xverify:all` and multi-fork execution (`1`, `2`, and `4` forks).
+2. Downstream verification of the Moderne Prethink and Lossless Semantic Tree (LST) hybrid selector ([tia-moderne-prethink-selector.py](../../scripts/tia-moderne-prethink-selector.py)) against both the declared mutation fixture corpus and real `spring-petclinic` (`3be767b`) per-test TIA evidence.
+3. Real-world validation of JaCoCo TIA (`entryprobes=true` and `ProbeMappingDiskStore`) across three open-source Spring Boot and Kotlin repositories under `-Xverify:all` and multi-fork execution (`1`, `2`, and `4` forks).
 
 See [forked-jvm-disk-cache.md](forked-jvm-disk-cache.md) for the synthetic forked-JVM cross-fork disk-cache benchmark.
 
@@ -70,11 +71,91 @@ Verification ran on corpus `jacoco-tia-java-kotlin-fixtures-v1` (`corpus-sha256:
 - **Exact matches (`13/15` killed mutants)**: Java and Kotlin shared container initialization (`SHARED_METHOD`), runtime constants, Java records and Kotlin data classes, generated annotations, joined async workers, implicit exceptions via method-entry probes (`ENTERED_METHOD`: `java-implicit-npe`, `kotlin-implicit-div-zero`), and Kotlin SMAP inline attribution (`INLINE_FRAGMENT`: `kotlin-inline-callee-scale`).
 - **Conservative widening (`2/15` killed mutants)**: `java-inlined-constant` and `kotlin-inlined-constant` widened to all `22` test invocations with `0` selection misses.
 
-### Downstream Validation Note (Moderne Prethink)
+### Moderne Prethink and LST Hybrid Selector Verification
 
-`scripts/tia-starter-selector.py` is a starter dynamic-evidence selector, not Moderne Prethink.
-Real downstream validation against Moderne Prethink remains a separate step in an environment with a valid Moderne license.
-In that environment, Moderne Prethink's static Lossless Semantic Tree (LST) dependency graph is expected to narrow the compile-time constant and source-annotation widening cases while maintaining `0` selection misses on the same `ExternalProcessSelectorAdapter` v1 protocol.
+`scripts/tia-moderne-prethink-selector.py` is an executable Python 3 hybrid selector (`PROTOCOL=1`, version `0.1.0+moderne-<cliVersion>`) that bridges `ExternalProcessSelectorAdapter` to Moderne CLI's built LST index (`mod search` and `mod navigate symbols`) and optional Moderne Prethink `TestMapping` CSV exports (`io.moderne.prethink.testing.coverage.FindTestCoverage`).
+
+#### Hybrid Selection Policy and Fail-Closed Contract
+
+1. Verify `mod --version` and a built `<repo>/.moderne/build/*` LST during `OP=VERSION` and `OP=SELECT`. Exit non-zero if either is unavailable so `ExternalProcessSelectorAdapter` records `SKIPPED_SELECTOR_UNAVAILABLE`.
+2. Select every non-`COMPLETE` invocation (ADR-0008).
+3. Match method targets against dynamic TIA evidence (`DIRECT_METHOD`, `SHARED_METHOD`, `UNRESOLVED_METHOD`, `ENTERED_METHOD`) and any loaded Prethink `TestMapping` rows (stripping `#` metadata comment lines, parsing OpenRewrite `JavaType.Method` signatures, and matching JUnit 5 `@Nested` unique IDs). When a method target has zero dynamic hits and resolves to an `interface` in the Moderne LST (such as a runtime-proxied Spring Data JPA repository interface), expand callers via `mod search` (`call:<fqcn>.<method>`) and join against dynamic TIA evidence and JUnit invocation IDs.
+4. Narrow symbol-only and source-annotation targets statically via `mod search` (`ref.field:` with bounded transitive constant-field expansion and `annotated:`) plus `mod navigate symbols`, joining enclosing consumer methods against dynamic TIA evidence. Fall back conservatively to selecting all invocations if the declaring type is missing from the LST, a search is truncated, an enclosing symbol cannot be resolved, or any `mod` command fails.
+
+#### Reproducible Verification Command
+
+Build a local Moderne LST of this repository (pinning JDK 21 locally so `org.jacoco.core.test.validation.java28` does not block JDK auto-detection), then run `ExternalSelectorCorpusVerificationTest`:
+
+```bash
+JAVA_21="${JAVA_21:?set JAVA_21 to a JDK 21 home}"
+LST_REPO="${LST_REPO:?set LST_REPO to a local checkout with a built .moderne/build LST}"
+MOD_VER="$(mod --version | awk '/Moderne CLI/{print $3; exit}')"
+
+# Configure repo-local JDK 21 and -Ptia-fork Maven build arguments for LST generation:
+mod config java version edit --local "$LST_REPO" 21
+# Ensure .moderne/moderne-uncommitted.yml includes -Ptia-fork -pl org.jacoco.tia,org.jacoco.tia.test -am
+mod build "$LST_REPO"
+
+JAVA_HOME="$JAVA_21" PATH="$JAVA_21/bin:$PATH" ./mvnw -B -e test -Ptia-fork \
+  -pl org.jacoco.tia.test \
+  -Dtest=ExternalSelectorCorpusVerificationTest \
+  -Djacoco.skip=true \
+  -Dtia.selector.name=moderne-prethink-lst \
+  -Dtia.selector.version="0.1.0+moderne-${MOD_VER}" \
+  -Dtia.selector.command="$(pwd)/scripts/tia-moderne-prethink-selector.py" \
+  -Dtia.selector.config.moderne.repo="$LST_REPO" \
+  -Dtia.selector.config.policy=prethink-lst-hybrid-v1 \
+  -Dtia.mutation.report.dir=target/tia-moderne-prethink-report
+```
+
+Default CI behavior remains unchanged: running `ExternalSelectorCorpusVerificationTest` without `-Dtia.selector.command` still writes `SKIPPED_SELECTOR_UNAVAILABLE` with `passingSelectionResult=false` and visibly skips the test.
+
+#### Declared Corpus Comparison (Starter vs Moderne Prethink + LST)
+
+Verified on Linux (`x86_64`, Ubuntu, Amazon Corretto `21.0.12+8-LTS`, Moderne CLI `4.16.1`, `io.moderne.recipe:rewrite-prethink:0.55.0`) against corpus `jacoco-tia-java-kotlin-fixtures-v1` (`corpus-sha256:f80e353767d0495c`, `21` mutants: `15` killed, `2` survived, `2` invalid, `2` demonstrated equivalent):
+
+| Metric | `tia-starter-selector.py` (`0.1.0`) | `tia-moderne-prethink-selector.py` (`0.1.0+moderne-4.16.1`) |
+|---|---|---|
+| Status / Passing Selection Result | `PASSED` / `true` | `PASSED` / `true` |
+| Selection Misses | `0` | `0` |
+| Exact `selected == killing` (killed mutants) | `13 / 15` | `15 / 15` |
+| Conservatively widened (killed mutants) | `2 / 15` | `0 / 15` |
+| `java-inlined-constant` (`selected / killing`) | `22 / 1` (widened) | `1 / 1` (`javaInlinedConstantTest()`) |
+| `kotlin-inlined-constant` (`selected / killing`) | `22 / 1` (widened) | `1 / 1` (`kotlinInlinedConstantTest()`) |
+| Total selected / total killing across killed mutants | `59 / 17` (`28.8%` precision) | `17 / 17` (`100.0%` precision) |
+
+- **Compile-time constants narrowed**: Moderne's LST resolved `JavaInlinedConstants.INLINED_TAX_RATE` to `JavaConstantConsumer.applyInlinedTax(int)` and `KotlinInlinedConstants.INLINED_MULTIPLIER` to `KotlinConstantConsumerKt.applyKotlinInlinedMultiplier(int)`, joining onto JaCoCo TIA dynamic method evidence to select only the exact single killing test for each mutant.
+- **Source-only annotations narrowed**: Synthetic `PROTOCOL=1` checks against `JavaSourceOnlyAnnotation` and `KotlinSourceMarker` resolved via `annotated:` to `JavaAnnotatedFixture.sourceAnnotatedCompute(int)` and `KotlinAnnotationsFixtureKt.kotlinSourceMarkedTransform(int)`, selecting only `javaSourceAnnotationTest()` and `kotlinSourceAnnotationTest()` respectively.
+- **Prethink `FindTestCoverage` source-set note**: Running `io.moderne.prethink.testing.coverage.FindTestCoverage` on `org.jacoco.tia.test` completed cleanly (`0` errors) with `0` `TestMapping` rows because JaCoCo's Eclipse/OSGi module layout declares `<sourceDirectory>src</sourceDirectory>` (indexing test classes under the `main` source set rather than `src/test`).
+
+#### Real-World Prethink + LST + TIA Comparison (`spring-petclinic` `3be767b`)
+
+To validate `io.moderne.prethink.testing.coverage.FindTestCoverage` on a standard `src/main/java` + `src/test/java` Spring Boot repository, we built the Moderne LST (`Gradle`, JDK `21.0.12-corretto`, Moderne CLI `4.16.1`), exported `io.moderne.prethink.table.TestMapping` (`126` rows across `13` implementation classes, `31` implementation `(class, method)` pairs, and `39/84` test methods), and collected real per-test JaCoCo TIA evidence across all `84/84` `COMPLETE` tests (`0` unresolved, `43` classes, `199` `(class, method)` pairs, `-Xverify:all`, `entryprobes=true`, proxy exclusion enabled, real MySQL and Postgres Testcontainers).
+
+Selected test counts out of `84` invocations across `15` real `spring-petclinic` change targets:
+
+| Category | Target | Prethink `TestMapping` Only | `tia-starter-selector.py` (Dynamic Only) | `tia-moderne-prethink-selector.py` (Hybrid) |
+|---|---|---:|---:|---:|
+| Compile-time constant | `OwnerController.VIEWS_OWNER_CREATE_OR_UPDATE_FORM` | `0` | `84` (widened) | `10` (`-88.1%`) |
+| Compile-time constant | `PetController.VIEWS_PETS_CREATE_OR_UPDATE_FORM` | `0` | `84` (widened) | `16` (`-81.0%`) |
+| Compile-time constant | `PetValidator.REQUIRED` | `0` | `84` (widened) | `18` (`-78.6%`) |
+| Compile-time constant | `PetValidator.MAX_NAME_LENGTH` | `0` | `84` (widened) | `18` (`-78.6%`) |
+| Spring MVC endpoint | `OwnerController.processFindForm` | `0` | `8` | `8` |
+| Spring MVC endpoint | `PetController.processCreationForm` | `0` | `7` | `7` |
+| Spring MVC endpoint | `VetController.showVetList` | `0` | `2` | `2` |
+| Spring MVC endpoint | `WelcomeController.welcome` | `0` | `1` | `1` |
+| Spring Data JPA interface | `OwnerRepository.findById` | `10` | `0` | `53` |
+| Spring Data JPA interface | `OwnerRepository.findByLastNameStartingWith` | `8` | `0` | `22` |
+| Spring Data JPA interface | `PetTypeRepository.findPetTypes` | `6` | `0` | `22` |
+| Spring Data JPA interface | `VetRepository.findAll` | `4` | `0` | `7` |
+| Direct + framework method | `PetValidator.validate` | `5` | `18` | `18` |
+| Direct + framework method | `PetTypeFormatter.print` | `1` | `5` | `5` |
+| Direct + framework method | `Owner.addPet` | `5` | `45` | `45` |
+
+Key findings from the real-world Spring Boot comparison:
+
+1. **Dynamic TIA covers framework dispatch that static `TestMapping` misses**: Prethink `TestMapping` alone misses all Spring MVC controller methods invoked through MockMvc or HTTP dispatch (`OwnerController`, `PetController`, `VetController`, `WelcomeController`) and misses indirect Spring/JPA callers of `PetValidator.validate` (`5` vs `18`), `PetTypeFormatter.print` (`1` vs `5`), and `Owner.addPet` (`5` vs `45`).
+2. **Moderne Prethink + LST covers runtime-proxied interfaces and compile-time constants that dynamic bytecode probes cannot see**: Spring Data JPA repository interfaces (`OwnerRepository`, `PetTypeRepository`, `VetRepository`) have no method bytecode in the interface class and record `0` dynamic hits alone; combining Prethink `TestMapping` with LST `call:` expansion and dynamic TIA recovers both direct repository tests and Spring MVC controller tests (`7` to `53` tests). For all four compile-time constants, LST `ref.field:` resolution narrows selection by `78.6%` to `88.1%` relative to conservative full-suite widening (`10` to `18` tests instead of `84`).
 
 ## Real-World Open-Source Spring Boot and Kotlin Validation
 
