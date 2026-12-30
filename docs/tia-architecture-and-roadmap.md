@@ -1,8 +1,8 @@
 # JaCoCo TIA Fork: Architecture, Verification Strategy & Roadmap
 
-**Repository:** `eoliphan/jacoco` (fork of `jacoco/jacoco`, based on `master` / `0.8.17-SNAPSHOT`, ASM `9.11.1`)  
-**Local Toolchain:** Oracle GraalVM `25.0.5.0.3` (`aarch64`, macOS), Maven `3.10.2` (`./mvnw`), Quint `0.32.0` (`/opt/homebrew/bin/quint`)  
-**Status:** Design & verification blueprint (pre-implementation)
+**Repository:** `eoliphan/jacoco` (fork of `jacoco/jacoco`, based on `master` / `0.8.17-SNAPSHOT`, synced with upstream `540d3fc3`, ASM `9.11.1`)  
+**Toolchains:** JDK 21 and JDK 25 (dual-mode CI: upstream default and `-Ptia-fork`), Maven `3.10.2` (`./mvnw`), Quint `0.32.0`  
+**Status:** Phases 0, 1, 2, 3, and external validation (including Moderne Prethink + LST) implemented on `tia/main`; Phase 4 (Candidate 1, issue `#12`) remains deferred and `gated`. See [CHANGELOG-TIA.md](../CHANGELOG-TIA.md) and [tia-user-guide.md](tia-user-guide.md).
 
 The [glossary](../GLOSSARY.md) distinguishes attribution soundness from
 [downstream test selection](adr/0005-test-selection-boundary.md). Under the
@@ -225,6 +225,16 @@ for rejected designs.
 
 ## 4. Phased Implementation Roadmap
 
+### Implementation Status Summary
+
+| Phase | Scope | Status | Primary Evidence |
+|---|---|---|---|
+| **Phase 0** | Fork profile (`-Ptia-fork`), self-coverage verifier, baseline tests, `org.jacoco.tia` / `org.jacoco.tia.test`, `specs/tia_runtime.qnt` | Complete | PRs `#14`, `#56`–`#70` |
+| **Phase 1 (Candidate 3)** | `specs/probe_algebra.qnt`, `ProbeMappingCache`, `TIA_SAFE`, Kotlin SMAP fragments, `ProbeMappingDiskStore`, PIT `>= 90%` | Complete | [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md), [probe-mapping-cache.md](benchmarks/probe-mapping-cache.md) |
+| **Phase 2 (Candidate 2 Stage 1)** | Fused `collectHitsAndReset`, unshaded `TiaRT` / `ITiaAgent` SPI, `JUnit5TiaAdapter`, `EvidenceReconciler`, `jcstress`, ITF replay | Complete | [runtime-collection-verification.md](runtime-collection-verification.md), [tia-spi-collection.md](benchmarks/tia-spi-collection.md), [forked-jvm-throughput.md](benchmarks/forked-jvm-throughput.md) |
+| **Phase 3 (Candidate 4)** | Opt-in `entryprobes=true`, CFG fuzzer, validation corpus, `ExternalProcessSelectorAdapter` (`PROTOCOL=1`), forked disk-cache & external validation | Complete | [entry-probes-checkpoint.md](benchmarks/entry-probes-checkpoint.md), [forked-jvm-disk-cache.md](benchmarks/forked-jvm-disk-cache.md), [external-validation.md](benchmarks/external-validation.md) |
+| **Phase 4 (Candidate 1)** | Opt-in in-JVM parallel test probe isolation (`#12`) | Deferred (`gated`) | Gate open on [#12](https://github.com/eoliphan/jacoco/issues/12); requires explicit maintainer approval |
+
 ### Phase 0: Fork Baseline, Safety Net & Formal Spec 1
 1. Branch from `tia/main` and submit changes by pull request. Keep `master` tracking `upstream/master`.
 2. Capture baseline JaCoCo self-coverage report and verify local build/test loop:
@@ -328,11 +338,9 @@ quint verify specs/tia_runtime.qnt --invariant=tiaSoundness --backend=apalache
 
 ---
 
-## 6. Deep-Dive Reference Notes (Session Scratch Archive)
+## 6. Tracked Verification and Benchmark Reports
 
-Detailed source-level traces (exact file paths, line numbers, bytecode listings, and full test inventories) from the initial investigation live in the conversation scratch directory:
-- Candidate 1 (`isolation`): `scratch/01-parallel-isolation.md`
-- Candidate 2 (`reset-dump`): `scratch/02-reset-dump.md`
-- Candidate 3 (`probe-map`): `scratch/03-probe-mapping-cache.md`
-- Candidate 4 (`entry-probes`): `scratch/04-method-entry-probes.md`
-- Verification & Test-Harness Audit: `scratch/05-verification-and-test-harness.md`
+- **User and integration guide**: [tia-user-guide.md](tia-user-guide.md)
+- **Fork changelog**: [CHANGELOG-TIA.md](../CHANGELOG-TIA.md)
+- **Verification reports**: [probe-mapping-cache-verification.md](probe-mapping-cache-verification.md), [runtime-collection-verification.md](runtime-collection-verification.md)
+- **Benchmarks and external validation**: [probe-mapping-cache.md](benchmarks/probe-mapping-cache.md), [tia-spi-collection.md](benchmarks/tia-spi-collection.md), [forked-jvm-throughput.md](benchmarks/forked-jvm-throughput.md), [entry-probes-checkpoint.md](benchmarks/entry-probes-checkpoint.md), [forked-jvm-disk-cache.md](benchmarks/forked-jvm-disk-cache.md), [external-validation.md](benchmarks/external-validation.md)

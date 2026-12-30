@@ -1,6 +1,8 @@
 JaCoCo Java Code Coverage Library
 =================================
 
+> **TIA Fork (`tia/main`)**: This fork adds opt-in Java 21 Test Impact Analysis (TIA) capabilities (`-Ptia-fork`, `org.jacoco.tia`, `entryprobes=true`, in-JVM TIA SPI, disk-backed `ProbeMappingCache`, and `PROTOCOL=1` external selectors) while keeping default upstream builds unchanged. See the [TIA User Guide](docs/tia-user-guide.md), [TIA Changelog](CHANGELOG-TIA.md), and [TIA Architecture and Roadmap](docs/tia-architecture-and-roadmap.md).
+
 [![Build Status](https://dev.azure.com/jacoco-org/JaCoCo/_apis/build/status/JaCoCo?branchName=master)](https://dev.azure.com/jacoco-org/JaCoCo/_build/latest?definitionId=1&branchName=master)
 [![Maven Central](https://img.shields.io/maven-central/v/org.jacoco/jacoco.svg)](https://central.sonatype.com/namespace/org.jacoco)
 
