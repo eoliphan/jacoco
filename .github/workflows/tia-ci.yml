@@ -260,8 +260,12 @@ jobs:
           ACTIONLINT_VERSION="1.7.7"
           curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
             | tar -xz -C /tmp actionlint
-          /tmp/actionlint .github/workflows/tia-ci.yml .github/workflows/upstream-sync-check.yml
+          /tmp/actionlint \
+            .github/workflows/tia-ci.yml \
+            .github/workflows/tia-release.yml \
+            .github/workflows/upstream-sync-check.yml
           shellcheck scripts/run-validation-corpus.sh
+          PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m py_compile scripts/*.py
 
   formal-specs:
     name: Quint Formal Specs

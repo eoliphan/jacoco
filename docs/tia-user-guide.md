@@ -138,7 +138,31 @@ MOD_VER="$(mod --version | awk '/Moderne CLI/{print $3; exit}')"
 
 When `-Dtia.selector.command` is unset (the default in CI), `ExternalSelectorCorpusVerificationTest` records `SKIPPED_SELECTOR_UNAVAILABLE` with `passingSelectionResult=false` and visibly skips via JUnit assumptions so missing external selectors never report a false pass.
 
-## 5. Reference Documentation
+## 5. Publishing to Maven Central
+
+`tia/main` keeps upstream `org.jacoco` coordinates (`0.8.17-SNAPSHOT`) in tracked POMs so upstream merges stay conflict-free (ADR `0004`).
+Release-time coordinate rewriting and Sonatype Central Portal publishing run only in a disposable checkout via [scripts/prepare-central-release.py](../scripts/prepare-central-release.py) and [.github/workflows/tia-release.yml](../.github/workflows/tia-release.yml).
+
+Published coordinates use `groupId` `io.github.eoliphan.jacoco` (for example `0.8.17-tia.1`) for the full TIA-enabled suite:
+- `org.jacoco.build`, `org.jacoco.core`, `org.jacoco.report`, `org.jacoco.agent` (including `runtime` classifier), `org.jacoco.ant`, `org.jacoco.cli`, `jacoco-maven-plugin`, and `org.jacoco.tia`.
+
+### Required GitHub Repository Secrets
+
+Configure these repository secrets in `eoliphan/jacoco` before publishing to Maven Central (and verify namespace ownership of `io.github.eoliphan` on `central.sonatype.com`):
+
+| Secret | Purpose |
+|---|---|
+| `CENTRAL_USERNAME` | Sonatype Central Portal user token username. |
+| `CENTRAL_PASSWORD` | Sonatype Central Portal user token password. |
+| `GPG_PRIVATE_KEY` | ASCII-armored GPG private key whose public key is published on `keys.openpgp.org` or `keyserver.ubuntu.com`. |
+| `GPG_PASSPHRASE` | Passphrase for `GPG_PRIVATE_KEY`. |
+
+### Triggering a Dry-Run or Release
+
+- **Dry-run (no secrets required)**: Trigger **TIA Maven Central Release** (`workflow_dispatch`) with `version=0.8.17-tia.1` and `publish_to_central=false`. The workflow rewrites coordinates, verifies tests, signs the staged Central bundle with an ephemeral key, and uploads the staged bundle as a workflow artifact.
+- **Staging or release publish**: Push an annotated tag matching `v*-tia.*` (for example `v0.8.17-tia.1`) or run `workflow_dispatch` with `publish_to_central=true`. Set `auto_publish=false` (the default on `workflow_dispatch`) to review the validated deployment in Central Portal before clicking Publish, or `auto_publish=true` (also used by tag pushes) to release automatically after Central validation passes.
+
+## 6. Reference Documentation
 
 - **Fork changelog**: [CHANGELOG-TIA.md](../CHANGELOG-TIA.md)
 - **Domain glossary**: [GLOSSARY.md](../GLOSSARY.md)
