@@ -152,10 +152,10 @@ Configure these repository secrets in `eoliphan/jacoco` before publishing to Mav
 
 | Secret | Purpose |
 |---|---|
-| `CENTRAL_USERNAME` | Sonatype Central Portal user token username. |
-| `CENTRAL_PASSWORD` | Sonatype Central Portal user token password. |
-| `GPG_PRIVATE_KEY` | ASCII-armored GPG private key whose public key is published on `keys.openpgp.org` or `keyserver.ubuntu.com`. |
-| `GPG_PASSPHRASE` | Passphrase for `GPG_PRIVATE_KEY`. |
+| `MAVEN_CENTRAL_USERNAME` | Sonatype Central Portal user token username. |
+| `MAVEN_CENTRAL_PASSWORD` | Sonatype Central Portal user token password. |
+| `SIGNING_KEY` | ASCII-armored (or base64-encoded) GPG private key whose public key is published on `keys.openpgp.org` or `keyserver.ubuntu.com`. |
+| `SIGNING_PASSWORD` | Passphrase for `SIGNING_KEY`. |
 
 ### Triggering a Dry-Run or Release
 
