@@ -1,0 +1,279 @@
+name: TIA Maven Central Release
+
+on:
+  push:
+    tags:
+      - 'v*-tia.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version to build or publish (for example: 0.8.17-tia.1)'
+        type: string
+        required: true
+      group_id:
+        description: 'Target Maven Central groupId'
+        type: string
+        required: false
+        default: 'io.github.eoliphan.jacoco'
+      publish_to_central:
+        description: 'Upload to Sonatype Central Portal (false = dry-run staged bundle only)'
+        type: boolean
+        required: false
+        default: false
+      auto_publish:
+        description: 'Auto-publish after Central Portal validation (false = hold in staging for manual review)'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: tia-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, Sign & Publish Maven Central Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release parameters
+        id: params
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_GROUP_ID: ${{ inputs.group_id }}
+          INPUT_PUBLISH: ${{ inputs.publish_to_central }}
+          INPUT_AUTO_PUBLISH: ${{ inputs.auto_publish }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "push" ]; then
+            VERSION="${REF_NAME#v}"
+            GROUP_ID="io.github.eoliphan.jacoco"
+            PUBLISH_TO_CENTRAL="true"
+            AUTO_PUBLISH="true"
+          else
+            VERSION="${INPUT_VERSION}"
+            GROUP_ID="${INPUT_GROUP_ID:-io.github.eoliphan.jacoco}"
+            PUBLISH_TO_CENTRAL="${INPUT_PUBLISH:-false}"
+            AUTO_PUBLISH="${INPUT_AUTO_PUBLISH:-false}"
+          fi
+
+          if [ -z "${VERSION}" ]; then
+            echo "ERROR: release version must not be empty." >&2
+            exit 1
+          fi
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+)*$ ]]; then
+            echo "ERROR: invalid release version: ${VERSION}" >&2
+            exit 1
+          fi
+          if [[ "${VERSION}" == *-SNAPSHOT ]]; then
+            echo "ERROR: refusing SNAPSHOT release version: ${VERSION}" >&2
+            exit 1
+          fi
+          if [ "${GROUP_ID}" = "org.jacoco" ]; then
+            echo "ERROR: refusing upstream groupId 'org.jacoco'." >&2
+            exit 1
+          fi
+          if [[ ! "${GROUP_ID}" =~ ^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_-]+)+$ ]]; then
+            echo "ERROR: invalid Maven groupId: ${GROUP_ID}" >&2
+            exit 1
+          fi
+
+          COMMIT_ID="$(git rev-parse HEAD)"
+          {
+            echo "version=${VERSION}"
+            echo "group_id=${GROUP_ID}"
+            echo "publish_to_central=${PUBLISH_TO_CENTRAL}"
+            echo "auto_publish=${AUTO_PUBLISH}"
+            echo "commit_id=${COMMIT_ID}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### TIA Maven Central Release"
+            echo "- Coordinates: \`${GROUP_ID}:*:${VERSION}\`"
+            echo "- Commit: \`${COMMIT_ID}\`"
+            echo "- Publish to Central Portal: \`${PUBLISH_TO_CENTRAL}\`"
+            echo "- Auto-publish after validation: \`${AUTO_PUBLISH}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate Central Portal and GPG secrets
+        if: steps.params.outputs.publish_to_central == 'true'
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${CENTRAL_USERNAME}" ] || missing+=("CENTRAL_USERNAME")
+          [ -n "${CENTRAL_PASSWORD}" ] || missing+=("CENTRAL_PASSWORD")
+          [ -n "${GPG_PRIVATE_KEY}" ] || missing+=("GPG_PRIVATE_KEY")
+          [ -n "${GPG_PASSPHRASE}" ] || missing+=("GPG_PASSPHRASE")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ERROR: Missing required GitHub repository secrets for Central publish: ${missing[*]}" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: tia-release-maven-${{ runner.os }}-jdk21-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            tia-release-maven-${{ runner.os }}-jdk21-
+            tia-release-maven-${{ runner.os }}-
+
+      - name: Rewrite checkout coordinates for Maven Central
+        env:
+          GROUP_ID: ${{ steps.params.outputs.group_id }}
+          VERSION: ${{ steps.params.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/prepare-central-release.py \
+            --group-id "${GROUP_ID}" \
+            --version "${VERSION}"
+
+      - name: Compile validation corpus fixtures
+        run: |
+          set -euo pipefail
+          ./mvnw -V -B -e test-compile -Ptia-fork \
+            -Dbytecode.version=21 \
+            -pl 'org.jacoco.core.test,org.jacoco.core.test.validation,!org.jacoco.doc,!jacoco,!org.jacoco.benchmarks,!org.jacoco.agent.rt.test,!org.jacoco.ant.test' \
+            -am -amd \
+            -Djacoco.skip=true
+
+      - name: Verify rewritten TIA and Maven plugin build
+        run: |
+          set -euo pipefail
+          ./mvnw -V -B -e verify -Ptia-fork \
+            -pl org.jacoco.tia.test,jacoco-maven-plugin \
+            -am \
+            -Djacoco.skip=true \
+            -Dtia.corpus.expectedBytecodeVersion=21
+
+      - name: Sign and stage or publish Maven Central bundle
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          PUBLISH_TO_CENTRAL: ${{ steps.params.outputs.publish_to_central }}
+          AUTO_PUBLISH: ${{ steps.params.outputs.auto_publish }}
+          COMMIT_ID: ${{ steps.params.outputs.commit_id }}
+          GROUP_ID: ${{ steps.params.outputs.group_id }}
+          VERSION: ${{ steps.params.outputs.version }}
+        run: |
+          set -euo pipefail
+          GPG_HOME="$(mktemp -d)"
+          trap 'rm -rf "${GPG_HOME}"' EXIT
+          chmod 700 "${GPG_HOME}"
+          export GNUPGHOME="${GPG_HOME}"
+
+          if [ "${PUBLISH_TO_CENTRAL}" = "true" ]; then
+            printf '%s\n' "${GPG_PRIVATE_KEY}" \
+              | gpg --batch --pinentry-mode loopback --passphrase-fd 3 --import 3<<< "${GPG_PASSPHRASE}"
+            export MAVEN_GPG_PASSPHRASE="${GPG_PASSPHRASE}"
+            SKIP_UPLOAD="false"
+            WAIT_UNTIL="VALIDATED"
+            if [ "${AUTO_PUBLISH}" = "true" ]; then
+              WAIT_UNTIL="PUBLISHED"
+            fi
+          else
+            cat > "${GPG_HOME}/dry-run-key" <<'EOF'
+          Key-Type: RSA
+          Key-Length: 3072
+          Name-Real: JaCoCo TIA Dry Run
+          Name-Email: dryrun@example.invalid
+          Expire-Date: 1d
+          %no-protection
+          %commit
+          EOF
+            gpg --batch --generate-key "${GPG_HOME}/dry-run-key"
+            export MAVEN_GPG_PASSPHRASE=""
+            SKIP_UPLOAD="true"
+            WAIT_UNTIL="VALIDATED"
+          fi
+
+          ./mvnw -V -B -e deploy \
+            -Ptia-fork,release,central-publish \
+            -pl org.jacoco.build,org.jacoco.core,org.jacoco.report,org.jacoco.agent,org.jacoco.ant,org.jacoco.cli,jacoco-maven-plugin,org.jacoco.tia \
+            -am \
+            -DskipTests \
+            -Djacoco.skip=true \
+            -Dbuild.commitId="${COMMIT_ID}" \
+            -Dcentral.skipUpload="${SKIP_UPLOAD}" \
+            -Dcentral.autoPublish="${AUTO_PUBLISH}" \
+            -Dcentral.waitUntil="${WAIT_UNTIL}" \
+            -Dgpg.executable=gpg \
+            -Dgpg.homedir="${GPG_HOME}"
+
+          STAGING_DIR="$(find . -maxdepth 5 -type d -name central-staging | head -n 1 || true)"
+          if [ -z "${STAGING_DIR}" ] || [ ! -d "${STAGING_DIR}" ]; then
+            echo "ERROR: central-staging directory not found after deploy." >&2
+            exit 1
+          fi
+          BUNDLE_ZIP="$(find . -maxdepth 5 -type f -name central-bundle.zip | head -n 1 || true)"
+          if [ -z "${BUNDLE_ZIP}" ] || [ ! -s "${BUNDLE_ZIP}" ]; then
+            echo "ERROR: central-bundle.zip not found after deploy." >&2
+            exit 1
+          fi
+
+          GROUP_PATH="${GROUP_ID//./\/}"
+          for artifact in \
+            org.jacoco.build \
+            org.jacoco.core \
+            org.jacoco.report \
+            org.jacoco.agent \
+            org.jacoco.ant \
+            org.jacoco.cli \
+            jacoco-maven-plugin \
+            org.jacoco.tia; do
+            POM_FILE="${STAGING_DIR}/${GROUP_PATH}/${artifact}/${VERSION}/${artifact}-${VERSION}.pom"
+            test -s "${POM_FILE}"
+            test -s "${POM_FILE}.asc"
+            test -s "${POM_FILE}.sha1"
+            test -s "${POM_FILE}.md5"
+          done
+
+          for forbidden in root org.jacoco.agent.rt org.jacoco.doc org.jacoco.examples org.jacoco.tests org.jacoco.tia.test; do
+            if [ -e "${STAGING_DIR}/${GROUP_PATH}/${forbidden}" ]; then
+              echo "ERROR: forbidden internal artifact staged: ${forbidden}" >&2
+              exit 1
+            fi
+          done
+
+          mkdir -p target/release-bundle-summary
+          cp "${BUNDLE_ZIP}" target/release-bundle-summary/central-bundle.zip
+          find "${STAGING_DIR}" -type f | sort > target/release-bundle-summary/staged-files.txt
+          {
+            echo "### Staged Maven Central artifacts (\`${STAGING_DIR}\`)"
+            echo '```'
+            cat target/release-bundle-summary/staged-files.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload staged Central bundle (dry-run)
+        if: steps.params.outputs.publish_to_central != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: central-bundle-${{ steps.params.outputs.version }}
+          path: target/release-bundle-summary/
+          if-no-files-found: error
